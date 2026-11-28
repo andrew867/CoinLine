@@ -2,6 +2,25 @@
 
 This procedure verifies a terminal-executed update using the actual incoming Manager code server. It is scoped to an independently reviewed graphical MTR 2.x source and distinct compatible target. It does not establish compatibility for other terminal families or physical equipment.
 
+## Verified compatibility result
+
+On 2026-11-28, the following terminal-executed upgrade completed using the real Manager, its isolated PostgreSQL database, and a separately restarted emulated terminal. No transfer simulation or replacement target seed was used.
+
+| Terminal family | Previously reported controller | Subsequently reported controller | Result |
+|---|---|---|---|
+| Type-40 graphical Multi-pay, MTR 2.x | NLA1X08 / V1.3 | NLA1X09 / V1.3 | Native upgrade, target configuration, persistence and restarted service verified |
+
+| Acceptance gate | Observed result |
+|---|---|
+| Source and schedule | Full source refresh 19/19, matched source controller report, separately scheduled MT94 acknowledged 1/1 |
+| Actual selected code delivery | Original approved 172-block selection; initial incomplete attempt recorded 236 data ACKs and 237 of 690 packets attempted. Native recovery requested the exact remaining 114 blocks. The same job accepted the restart callback as attempt 2 of 3, acknowledged all 458 data packets and completed EOT. No NAK or cancellation on the recovery stream. |
+| Application response | Separate code-server application response not observed; the transport result and actual subsequent target report were retained independently. |
+| Target configuration | Genuine matched NCC MT60 reported NLA1X09 / V1.3. The reviewed target assignment activated automatically; all 21 target records received application acknowledgements and the session closed. Both job and NCC session APIs reported verified host update evidence. |
+| Persistent program | Normal shutdown saved all 172 changed blocks. Independent comparison with the registered target found no differences outside the device-maintained metadata block, and the full program matched the expected metadata-adjusted target. |
+| Independent reboot and service | Restarted with the original source seed and the actual saved program, returned to idle, reacted to receiver lift, returned to idle on replacement, and completed a new matched NCC session with the target controller report again. Normal exit and a second independent stored-program comparison passed. |
+
+The retained-job native integration test completed 1/1 in 51 minutes 31 seconds, with separate device snapshots and stored-program comparisons providing the service and persistence evidence. This is one specific compatible pair and one direction. It does not certify MTR 2.0 universal to MTR 2.11 universal, the reverse direction, other terminal families, rollback, or physical equipment. Review and qualify each additional pair independently rather than inferring compatibility from the controller software label or table lengths.
+
 ## Prepare an independent trial
 
 Use a dedicated PostgreSQL database, one terminal with a fictional lab identity, and independent loopback NCC and code-server routes. Do not use a fleet terminal or its assigned configuration. The source and target must each be registered, approved, complete images with independently verified SHA-256 digests and distinct controller identities. Keep image bytes, retained terminal storage and protected fields outside the public repository.
