@@ -35,4 +35,23 @@ The opt-in `NativeVisualPromptBenchTests` and its independent row preservation t
 
 A separate disconnected warm control began with the same edited primary-language screenshot. The ordinary language key changed the actual display to French (Insérez votre carte / sous le clavier); pressing it again restored the original edited screenshot byte for byte. The terminal returned on-hook and exited normally. This establishes the tested two-language key sequence, not the exact identity or editing behavior of the secondary-language record.
 
-This qualifies one ordinary primary-language prompt edit and the observed language switch on the tested graphical profile. Independent secondary-language edits, additional language combinations, other message states and display profiles, and physical equipment remain distinct acceptance requirements.
+This qualifies one ordinary primary-language prompt edit and the observed language switch on the tested graphical profile.
+
+## Native secondary graphical prompt qualification
+
+The same independent graphical profile subsequently received a complete reviewed 8,001-byte MT86 secondary-language record as a separate selected batch. The physical language key displayed Insérez votre carte / sous le clavier, and a second press restored the exact previously qualified edited primary-language display. The secondary baseline also persisted after an independent normal restart.
+
+The same native worksheet saved MT86 unchanged, then replaced only row 117 with sous le clavier ici. Row 116, including its accented character, and all other 7,981 bytes outside row 117 remained unchanged. The verified baseline and eventual edited transfer used these exact digests:
+
+| Revision | SHA-256 | Application and panel |
+| --- | --- | --- |
+| Baseline | `090c2ebc5991f30f22d9cb7e99ec573cb9279d3818635e3119d01beffb864fb6` | MT14 ACK; terminal clear; closed session; Completed 02 |
+| Changed row, separate successful retry | `80c994a4a4e69d7e8d8fab38e840b139cffd63de3c5bea9ae4941a246e9fa47d` | MT14 ACK; terminal clear; closed session; Completed 02 |
+
+The first edit attempt did not complete. The 12-minute bench observer closed while the large record was still transmitting, and the terminal displayed Failed 23. The retained database recorded a failed item with a missing link acknowledgement and no terminal clear. This attempt was not counted as a successful transfer. A fresh isolated edited-only retry from the normally saved successful baseline used a 24-minute bounded observer and the same application, clear and digest assertions. The actual terminal completed the selected revision. The production transport policy was not changed.
+
+On the successful retry, the normal language key displayed the exact new lower-line wording. Comparing the full native screenshots confined the changed pixels to the appended word; the upper line and primary language were unchanged. Switching back restored the primary screenshot byte for byte. Another independent normal restart with no Manager listener reproduced both edited-language screenshots and the ordinary switch back. The native process returned on-hook and exited normally. No voice call or payment was attempted.
+
+The expanded opt-in `NativeVisualPromptBenchTests` accepts a verified MT85 or MT86 input with its matching digest. Set `COINLINE_NATIVE_VISUAL_PROMPT_PHASE` to `baseline` or `edited` for an independent single-stage bench, using the previously verified corresponding terminal state for the latter. The default remains `both`. The retry integration run passed three tests, including both independent row preservation checks and the actual edited-only receipt. The initial failed run remains separate evidence.
+
+Both primary and secondary edited off-hook prompts and normal two-language switching are qualified on this graphical profile. Additional languages, other message states and display profiles, and physical equipment remain distinct acceptance requirements.
