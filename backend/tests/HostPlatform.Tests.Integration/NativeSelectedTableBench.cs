@@ -6,6 +6,7 @@ using HostPlatform.Domain;
 using HostPlatform.Infrastructure.Persistence;
 using HostPlatform.Infrastructure.Tables;
 using HostPlatform.Infrastructure.Uploads;
+using HostPlatform.Protocols.Dlog;
 using HostPlatform.Protocols.Ncc;
 using HostPlatform.Protocols.Tables;
 using Microsoft.AspNetCore.Hosting;
@@ -149,6 +150,31 @@ internal sealed class NativeSelectedTableBench(
         Write(label + "-routine-observation.json", new { count = observation.ContactIds.Length,
             contacts = observation.Contacts, clockOffers = observation.ClockOffers });
         return observation.ContactIds;
+    }
+
+    internal sealed record PerformanceReceipt(Guid BatchId, DlogTerminalStatisticsWire.Report Report);
+    internal sealed record PerformanceObservation(int RateRequests, PerformanceReceipt[] Reports);
+
+    internal async Task<PerformanceObservation> CapturePerformanceAsync(string label)
+    {
+        await using var scope = factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<HostPlatformDbContext>();
+        var batches = await db.UploadBatches.AsNoTracking().Include(row => row.Records)
+            .Where(row => row.TerminalId == terminal.Id && row.IdempotencyKey.StartsWith(TerminalUploads.StatisticsPrefix))
+            .OrderBy(row => row.CreatedAtUtc).ToListAsync();
+        var reports = new List<PerformanceReceipt>();
+        foreach (var batch in batches)
+        {
+            var record = Assert.Single(batch.Records);
+            if (TerminalUploads.ReadMetadata<DlogTerminalStatisticsWire.Report>(record.DecodedMetadataJson) is not { MessageType: 37 } report) continue;
+            Assert.Empty(batch.RawPayload);
+            Assert.Empty(record.RawPayload);
+            reports.Add(new(batch.Id, report));
+        }
+        var rateRequests = await db.CallRecords.AsNoTracking().CountAsync(row => row.TerminalId == terminal.Id && row.RequestRaw.Length > 0);
+        var observation = new PerformanceObservation(rateRequests, reports.ToArray());
+        Write(label + "-performance-observation.json", observation);
+        return observation;
     }
 
     internal void Write(string name, object data)
