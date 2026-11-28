@@ -5,6 +5,7 @@ using System.Text.RegularExpressions;
 using HostPlatform.Domain;
 using HostPlatform.Infrastructure.Persistence;
 using HostPlatform.Infrastructure.Tables;
+using HostPlatform.Infrastructure.Uploads;
 using HostPlatform.Protocols.Ncc;
 using HostPlatform.Protocols.Tables;
 using Microsoft.AspNetCore.Hosting;
@@ -128,6 +129,16 @@ internal sealed class NativeSelectedTableBench(
             await Task.Delay(TimeSpan.FromSeconds(1));
         }
         Assert.True(File.Exists(Path.Combine(directory, file)), "The independent second-phase gate was not released.");
+    }
+
+    internal async Task<Guid[]> CaptureCallDetailIdsAsync(string label)
+    {
+        await using var scope = factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<HostPlatformDbContext>();
+        var ids = await db.UploadBatches.AsNoTracking().Where(row => row.TerminalId == terminal.Id &&
+            row.IdempotencyKey.StartsWith(TerminalUploads.CallDetailPrefix)).Select(row => row.Id).OrderBy(id => id).ToArrayAsync();
+        Write(label + "-call-detail-count.json", new { count = ids.Length });
+        return ids;
     }
 
     internal void Write(string name, object data)
