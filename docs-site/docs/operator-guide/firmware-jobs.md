@@ -2,15 +2,15 @@
 
 Firmware jobs is the place to prepare and review a proposed device update. A simulated job, a terminal's acknowledgement of a code schedule, a completed code transfer and a verified new installed version are different outcomes.
 
-The page reports the actual execution policy for this host. Public defaults keep both live switches disabled. When an operator enables them for an independent lab, the status identifies the configured transport mode and whether its settings are present. Simulation is not a live endpoint. Even when live settings are present, a separately approved job and actual endpoint and terminal verification are still required.
+The page reports the actual execution policy for this host. Public defaults keep both live switches disabled. When an operator enables them, the page identifies whether the independent incoming code server is listening. A listening endpoint does not by itself establish approval, terminal compatibility or a successful transfer.
 
-In **Prepare a firmware job**, the default remains a simulation-only job. When both live switches are enabled, explicitly select **Prepare for live execution after simulation and approval** to create a live-capable job for the registered phone and package. Preparation does not call the terminal or transfer code. Run the simulation and complete the separate approval and rollback review in the job detail. If the transport is not configured, the live action is unavailable and an attempted API request is rejected before claiming the job. The approval and previous simulation are retained; a configuration issue does not become a failed transfer attempt.
+In **Prepare a firmware job**, select the registered phone, package and stored artifact, then choose **Prepare live update**. When live preparation is disabled, the form does not create a simulated substitute. Preparation does not call the terminal or transfer code. Complete the separate schedule, configuration transition and rollback review in the job detail before choosing **Approve live update**. A scheduled live approval does not require a simulation.
 
 ### Register and store the exact artifact
 
 1. In **Firmware packages**, register a package with its independently checked SHA-256 and exact byte size (up to 50 MB).
 2. Open the package and, as an administrator, choose **Upload primary artifact**. The uploaded bytes must match both registered values. Manager stores the verified file under its content digest in the configured payload storage. Repeating the same upload reuses the identical file and registry entry. A different file cannot replace it.
-3. In **Firmware jobs**, select the phone and package, enable live-capable preparation, and select the matching stored artifact. Metadata-only entries and missing files are not offered. The complete file is verified again before the job is claimed.
+3. In **Firmware jobs**, select the phone, package and matching stored artifact. Metadata-only entries and missing files are not offered. The complete file is verified again before the job is claimed.
 
 File presence in the package list identifies a stored path of the expected length, not a fresh digest verification. Registering or uploading a file does not initiate a terminal connection, authorize a job, or establish compatibility.
 
@@ -51,10 +51,14 @@ Review the exact source rate tuples and the four target MT73 local rate position
 
 Choose alternate exact matches or vacant segments if desired, preview again, and confirm the listed changes to create a separate unassigned draft. All unrelated target areas, tariffs and other records remain unchanged. This is structural preparation, not proof of stock-device call classification or compatibility.
 
-## Simulation and the native code scheduler
+## Schedule and approve an incoming update
 
-Use the simulation job form to exercise the host's checks without opening a device transport. Inspect the resulting job, safety checks and rollback notes before planning any real upgrade. The execution policy reports whether the existing live transport is enabled.
+1. Verify an explicit compatibility rule for the installed source and the registered target package. Prepare and publish the target configuration separately from the source assignment.
+2. Publish the code-only MT94 schedule with the correct target revision, permitted blocks, authenticated code-server destination and start window. Stage the reviewed target configuration transition for that phone and schedule.
+3. Prepare the live job, open its detail, select the matching staged transition under **Delivery configuration**, review rollback notes and the maximum incoming attempts, then approve. No simulated transfer is required.
+4. Wait for the phone's normal management contact to acknowledge the exact MT94. The phone, not the job creation form, initiates the separate code-server call when the schedule becomes due.
+5. Review the job's distinct transport outcome, optional application response, actual target version reported over NCC and target configuration acknowledgements. Host update verification requires completed delivery, the matched target report and the exact acknowledged configuration. Confirm persistent restart and service on the terminal separately.
 
-A live job is claimed once after its registered artifact has been verified. A failed artifact check before the claim does not consume the approval. Once claimed, repeated requests and concurrent browser sessions cannot start another transfer from that job. The job remains Running if the host loses the outcome before recording a final state; do not treat that as a safe retry. Inspect the retained attempt and reconcile the terminal before preparing a distinct approved job. Simulation and cancellation do not overwrite a claimed live transfer.
+A live job is claimed after its registered artifact and exact schedule have been verified. A failed artifact check before the claim does not consume the approval. A concurrent connection cannot reuse the same claim. Only a confirmed incomplete transfer may use the separately approved repeat budget. The job remains Running if the host loses the outcome before recording a final state; do not treat that as a safe retry. Inspect the retained evidence and reconcile the terminal before approving another delivery.
 
-On supported terminals, a separate code-download scheduler record (MT94) is configured through table management. Its window, retry and cancellation settings are delivered through regular management contacts. A native code-server connection, image transfer, reboot and subsequent target configuration delivery must be qualified separately; a successful MT94 acknowledgement does not establish those outcomes.
+Cancellation of Manager approval does not remove an MT94 already stored by the phone. Use the separate scheduler cancellation workflow, and verify its terminal acknowledgement. Legacy simulation records are retained for historical review, not used as an acceptance prerequisite or substitute.
