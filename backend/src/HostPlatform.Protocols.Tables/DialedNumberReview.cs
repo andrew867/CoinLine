@@ -26,6 +26,7 @@ public static class DialedNumberReview
 
         var later = profile.NativeLayout == NativeTableLayouts.Later;
         var found = new List<DialedNumberFinding>(); var tariffs = new List<DialedTariff>(); var warnings = new List<string>();
+        var paidLocalScreeningRates = new HashSet<int>();
         var reviewed = new List<int>(); var missing = new List<int>(); var unreviewed = new List<int>();
         var usable = new Dictionary<int, (byte[] Raw, NativeTableLayout Layout)>();
         foreach (var number in RelevantRecordNumbers(profile))
@@ -110,6 +111,8 @@ public static class DialedNumberReview
                 }
                 if (!later && free && !carrier && !fallbackOnly && !featureGroupB && kind != 11 && rate != 255)
                     warnings.Add($"MT92 {section.Label} is marked free but does not use rate field 255. Review the intended earlier-profile unrated branch.");
+                if (kind == 3 && !free && !carrier && !fallbackOnly && !featureGroupB && rateIndex is { } localRate)
+                    paidLocalScreeningRates.Add(localRate);
                 found.Add(new(92, $"{section.Label}: {pattern} (+{(wildcards == 15 ? "unlimited" : wildcards.ToString())} wildcard digits)", detail, rateIndex));
             }
             if (matches == 0) warnings.Add("No ordinary numeric screening pattern matched these exact supplied digits. The terminal may normalize digits or use another rule path.");
@@ -132,6 +135,8 @@ public static class DialedNumberReview
                 regionMatches++;
                 var rate = Parse(fields[exchange - 200].Read(item.Raw));
                 found.Add(new(number, $"Local exchange {area}/{exchange}", $"Configured MT73 index {rate}", rate is >= 0 and <= 127 ? rate : null));
+                if (rate is >= 0 and <= 127 && paidLocalScreeningRates.Any(index => index != rate.Value))
+                    warnings.Add($"MT92 matching paid local screening and MT{number} exchange lookup refer to different MT73 rates. Changing the exchange alone may not change the caller's quote; verify the actual terminal route.");
             }
             if (regionMatches == 0) warnings.Add("No reviewed local-dialing segment contains this area code.");
             if (regionMatches > 1) warnings.Add("Multiple local-dialing segments contain this area code; lookup precedence is not established.");
