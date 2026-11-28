@@ -216,6 +216,39 @@ internal sealed class NativeSelectedTableBench(
         return ids;
     }
 
+    internal async Task<Guid[]> CaptureRoutineContactsAsync(string label)
+    {
+        await using var scope = factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<HostPlatformDbContext>();
+        var routineLength = NccFrameLayout.GetExpectedWireLength(NccConstants.MinMessagePacketCount);
+        var clockLength = NccFrameLayout.GetExpectedWireLength((byte)(NccConstants.MinMessagePacketCount + 7));
+        const int dataOffset = 3 + NccConstants.TerminalIdSize;
+        var wireId = terminal.TerminalIdHex.ToUpperInvariant();
+        var frames = await db.NccSessionFrames.AsNoTracking().Where(row => row.NccSession!.TerminalId == terminal.Id &&
+                row.TerminalMatched && row.TerminalIdHex == wireId &&
+                ((!row.SentByHost && row.RawBytes.Length == routineLength) ||
+                 (row.SentByHost && row.RawBytes.Length == clockLength)))
+            .OrderBy(row => row.CreatedAtUtc).ThenBy(row => row.Sequence)
+            .Select(row => new { row.NccSessionId, row.CreatedAtUtc, row.SentByHost, row.RawBytes }).ToListAsync();
+        var contacts = new List<(Guid Session, DateTime Received)>();
+        var offers = new List<(Guid Session, DateTime Offered)>();
+        foreach (var frame in frames)
+        {
+            if (frame.RawBytes.Length <= dataOffset || frame.RawBytes[dataOffset] != (frame.SentByHost ? DlogTimeSyncWire.Response : 8)) continue;
+            var decoded = NccFrameCodec.TryDecode(frame.RawBytes, NccParseMode.Strict);
+            if (!decoded.Success || decoded.Packet is not { } packet || Convert.ToHexString(packet.TerminalId) != wireId ||
+                (packet.Control & NccControl.ReTrans) != 0) continue;
+            if (!frame.SentByHost && packet.Data is [8]) contacts.Add((frame.NccSessionId, frame.CreatedAtUtc));
+            if (frame.SentByHost && DlogTimeSyncWire.DecodeResponse(packet.Data) is { } offered)
+                offers.Add((frame.NccSessionId, offered));
+        }
+        var ids = contacts.Select(contact => contact.Session).Distinct().ToArray();
+        Write(label + "-routine-observation.json", new { count = ids.Length,
+            contacts = contacts.Select(contact => new { sessionId = contact.Session, received = contact.Received }),
+            clockOffers = offers.Select(offer => new { sessionId = offer.Session, offered = offer.Offered }) });
+        return ids;
+    }
+
     internal void Write(string name, object data)
     {
         var destination = Path.Combine(directory, name);
