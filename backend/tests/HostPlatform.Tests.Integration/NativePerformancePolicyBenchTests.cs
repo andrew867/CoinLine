@@ -1,7 +1,9 @@
 using System.Globalization;
 using System.Text.Json;
+using HostPlatform.Infrastructure.Persistence;
 using HostPlatform.Infrastructure.Tables;
 using HostPlatform.Protocols.Tables;
+using Microsoft.EntityFrameworkCore;
 
 namespace HostPlatform.Tests.Integration;
 
@@ -22,10 +24,31 @@ internal sealed class NativePerformancePolicyFact : FactAttribute
     }
 }
 
+internal sealed class NativePerformanceEvidenceFact : FactAttribute
+{
+    internal const string ReplayVariable = "COINLINE_NATIVE_PERFORMANCE_REPLAY";
+
+    public NativePerformanceEvidenceFact()
+    {
+        if (Environment.GetEnvironmentVariable(ReplayVariable) != "1" ||
+            string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(NativePerformancePolicyFact.WireIdVariable)) ||
+            string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(PostgresIntegrationFact.ConnectionVariable)))
+            Skip = "Requires an independently retained performance bench database, read only.";
+    }
+}
+
 [Collection("PostgreSQL integration")]
 public sealed class NativePerformancePolicyBenchTests
 {
-    public sealed record ReportWindow(string Start, string First, string Second);
+    public sealed record ReportWindow(string Start, string First, string Second,
+        DateTimeOffset? BaselineClock = null, DateTimeOffset? EditedClock = null);
+
+    private sealed class ControlledBenchClock(DateTimeOffset initial) : TimeProvider
+    {
+        private long ticks = initial.UtcTicks;
+        public override DateTimeOffset GetUtcNow() => new(Interlocked.Read(ref ticks), TimeSpan.Zero);
+        internal void Set(DateTimeOffset value) => Interlocked.Exchange(ref ticks, value.UtcTicks);
+    }
 
     [Fact]
     public void Enabling_performance_collection_preserves_window_and_all_timing_pairs()
@@ -36,6 +59,20 @@ public sealed class NativePerformancePolicyBenchTests
         Prepare(source, new("08:00", "08:10", "08:20"));
     }
 
+    [NativePerformanceEvidenceFact]
+    public async Task Retained_isolated_performance_observer_reads_real_postgres_without_raw_call_data()
+    {
+        var options = new DbContextOptionsBuilder<HostPlatformDbContext>()
+            .UseNpgsql(Environment.GetEnvironmentVariable(PostgresIntegrationFact.ConnectionVariable)).Options;
+        await using var db = new HostPlatformDbContext(options);
+        Assert.True(db.Database.IsNpgsql());
+        var terminal = Assert.Single(await db.Terminals.AsNoTracking().ToListAsync());
+        Assert.Equal("Independent Communications performance collection bench", terminal.DisplayName);
+        Assert.Equal(Environment.GetEnvironmentVariable(NativePerformancePolicyFact.WireIdVariable), terminal.TerminalIdHex);
+        var observed = await NativePerformanceObservationReader.ReadAsync(db, terminal.Id);
+        Assert.Equal(observed.RateRequests, observed.RateResponses);
+    }
+
     [NativePerformancePolicyFact]
     public async Task Selected_performance_collection_enable_produces_native_report_after_real_communication()
     {
@@ -44,15 +81,31 @@ public sealed class NativePerformancePolicyBenchTests
             TablePayloadHasher.Sha256Hex(source).ToLowerInvariant());
         var window = JsonSerializer.Deserialize<ReportWindow>(await File.ReadAllTextAsync(
             Environment.GetEnvironmentVariable(NativePerformancePolicyFact.WindowVariable)!), new JsonSerializerOptions(JsonSerializerDefaults.Web));
-        var (baseline, edited) = Prepare(source, Assert.IsType<ReportWindow>(window));
+        var config = Assert.IsType<ReportWindow>(window);
+        var (baseline, edited) = Prepare(source, config);
+        ControlledBenchClock? controlled = null;
+        if (config.BaselineClock.HasValue || config.EditedClock.HasValue)
+        {
+            Assert.True(config.BaselineClock.HasValue && config.EditedClock.HasValue);
+            var initial = config.BaselineClock.Value;
+            var later = config.EditedClock.Value;
+            Assert.Equal(TimeSpan.Zero, initial.Offset);
+            Assert.Equal(TimeSpan.Zero, later.Offset);
+            Assert.True(initial < later);
+            var start = TimeOnly.ParseExact(config.Start, "HH:mm", CultureInfo.InvariantCulture);
+            Assert.True(TimeOnly.FromDateTime(initial.UtcDateTime) < start);
+            Assert.True(TimeOnly.FromDateTime(later.UtcDateTime) < start);
+            controlled = new(initial);
+        }
         var directory = Environment.GetEnvironmentVariable(NativePerformancePolicyFact.DirectoryVariable)!;
         var wireId = Environment.GetEnvironmentVariable(NativePerformancePolicyFact.WireIdVariable)!;
         await using var bench = await NativeSelectedTableBench.StartAsync(directory, wireId,
-            FirmwareTableProfiles.GraphicalMultiPay180, "mtr20-multipay-graphical", 32, "Communications performance collection");
+            FirmwareTableProfiles.GraphicalMultiPay180, "mtr20-multipay-graphical", 32, "Communications performance collection", controlled);
 
         // The independent native observer verifies normal service, an actual communication
         // attempt and the measured terminal-clock checkpoint for each phase. No fixture reports.
         var disabled = await DeliverAndObserve(baseline, 1, "baseline");
+        if (controlled != null) controlled.Set(config.EditedClock!.Value);
         var enabled = await DeliverAndObserve(edited, 2, "edited");
         Assert.Empty(disabled);
         Assert.NotEmpty(enabled);
@@ -60,7 +113,7 @@ public sealed class NativePerformancePolicyBenchTests
             receipt.Report.PeriodEnd.Value >= receipt.Report.PeriodStart.Value && receipt.Report.Groups
                 .SelectMany(group => group.Counters).Any(counter => counter.Label == "Connection attempts" && counter.Value > 0));
 
-        async Task<NativeSelectedTableBench.PerformanceReceipt[]> DeliverAndObserve(byte[] payload, int revision, string label)
+        async Task<PerformanceReceipt[]> DeliverAndObserve(byte[] payload, int revision, string label)
         {
             var batch = await bench.QueueAsync(payload, revision);
             bench.Write("ready-" + label + ".json", new { port = bench.Port, batchId = batch.Id,
@@ -73,6 +126,7 @@ public sealed class NativePerformancePolicyBenchTests
             await bench.WaitForGateAsync(label + "-window.ready", TimeSpan.FromMinutes(45));
             var after = await bench.CapturePerformanceAsync(label + "-after");
             Assert.True(after.RateRequests > before.RateRequests, "The terminal must have sent an actual rate request in this observation window.");
+            Assert.True(after.RateResponses > before.RateResponses, "The Manager must have persisted an actual matching response audit.");
             var ids = before.Reports.Select(report => report.BatchId).ToHashSet();
             return after.Reports.Where(report => !ids.Contains(report.BatchId)).ToArray();
         }

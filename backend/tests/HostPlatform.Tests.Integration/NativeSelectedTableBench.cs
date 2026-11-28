@@ -6,7 +6,6 @@ using HostPlatform.Domain;
 using HostPlatform.Infrastructure.Persistence;
 using HostPlatform.Infrastructure.Tables;
 using HostPlatform.Infrastructure.Uploads;
-using HostPlatform.Protocols.Dlog;
 using HostPlatform.Protocols.Ncc;
 using HostPlatform.Protocols.Tables;
 using Microsoft.AspNetCore.Hosting;
@@ -24,7 +23,7 @@ internal sealed class NativeSelectedTableBench(
     internal int Port { get; } = port;
 
     internal static async Task<NativeSelectedTableBench> StartAsync(string directory, string wireId,
-        string profileId, string familyId, int tableNumber, string label)
+        string profileId, string familyId, int tableNumber, string label, TimeProvider? testClock = null)
     {
         Assert.True(Regex.IsMatch(wireId, @"^(?:202|709)55501[0-9]{2}$"), "Use an independently isolated fictional bench wire ID.");
         Assert.True(Directory.Exists(directory));
@@ -32,15 +31,18 @@ internal sealed class NativeSelectedTableBench(
         var probe = new TcpListener(IPAddress.Loopback, 0); probe.Start();
         var port = ((IPEndPoint)probe.LocalEndpoint).Port; probe.Stop();
         var apiKey = Guid.NewGuid().ToString("N");
-        var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(web => web
-            .UseEnvironment("Production").UseSetting("Security:OperatorTokenKey", TestOperatorAuthentication.SigningKey)
-            .UseSetting("Security:Mode", "ApiKey").UseSetting("Security:ApiKeys:0", apiKey)
-            .UseSetting("ConnectionStrings:Default", Environment.GetEnvironmentVariable(PostgresIntegrationFact.ConnectionVariable))
-            .UseSetting("Ncc:BindAddress", "127.0.0.1").UseSetting("Ncc:Port", port.ToString())
-            .UseSetting("Ncc:MaxConcurrentConnections", "2").UseSetting("Ncc:IdleTimeoutSeconds", "180")
-            .UseSetting("SipModem:Enabled", "false").UseSetting("CardPayments:ShadyBankAuthorization:Enabled", "false")
-            .UseSetting("CardPayments:LabAuthorization:Enabled", "false")
-            .UseSetting("Observability:MetricsEnabled", "false").UseSetting("Platform:Seed:EnableDemoData", "false"));
+        var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(web =>
+        {
+            web.UseEnvironment("Production").UseSetting("Security:OperatorTokenKey", TestOperatorAuthentication.SigningKey)
+                .UseSetting("Security:Mode", "ApiKey").UseSetting("Security:ApiKeys:0", apiKey)
+                .UseSetting("ConnectionStrings:Default", Environment.GetEnvironmentVariable(PostgresIntegrationFact.ConnectionVariable))
+                .UseSetting("Ncc:BindAddress", "127.0.0.1").UseSetting("Ncc:Port", port.ToString())
+                .UseSetting("Ncc:MaxConcurrentConnections", "2").UseSetting("Ncc:IdleTimeoutSeconds", "180")
+                .UseSetting("SipModem:Enabled", "false").UseSetting("CardPayments:ShadyBankAuthorization:Enabled", "false")
+                .UseSetting("CardPayments:LabAuthorization:Enabled", "false")
+                .UseSetting("Observability:MetricsEnabled", "false").UseSetting("Platform:Seed:EnableDemoData", "false");
+            if (testClock != null) web.ConfigureServices(services => services.AddSingleton<TimeProvider>(testClock));
+        });
         HttpClient? client = null;
         try
         {
@@ -152,27 +154,11 @@ internal sealed class NativeSelectedTableBench(
         return observation.ContactIds;
     }
 
-    internal sealed record PerformanceReceipt(Guid BatchId, DlogTerminalStatisticsWire.Report Report);
-    internal sealed record PerformanceObservation(int RateRequests, PerformanceReceipt[] Reports);
-
     internal async Task<PerformanceObservation> CapturePerformanceAsync(string label)
     {
         await using var scope = factory.Services.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<HostPlatformDbContext>();
-        var batches = await db.UploadBatches.AsNoTracking().Include(row => row.Records)
-            .Where(row => row.TerminalId == terminal.Id && row.IdempotencyKey.StartsWith(TerminalUploads.StatisticsPrefix))
-            .OrderBy(row => row.CreatedAtUtc).ToListAsync();
-        var reports = new List<PerformanceReceipt>();
-        foreach (var batch in batches)
-        {
-            var record = Assert.Single(batch.Records);
-            if (TerminalUploads.ReadMetadata<DlogTerminalStatisticsWire.Report>(record.DecodedMetadataJson) is not { MessageType: 37 } report) continue;
-            Assert.Empty(batch.RawPayload);
-            Assert.Empty(record.RawPayload);
-            reports.Add(new(batch.Id, report));
-        }
-        var rateRequests = await db.CallRecords.AsNoTracking().CountAsync(row => row.TerminalId == terminal.Id && row.RequestRaw.Length > 0);
-        var observation = new PerformanceObservation(rateRequests, reports.ToArray());
+        var observation = await NativePerformanceObservationReader.ReadAsync(db, terminal.Id);
         Write(label + "-performance-observation.json", observation);
         return observation;
     }
