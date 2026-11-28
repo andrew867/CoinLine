@@ -55,3 +55,25 @@ On the successful retry, the normal language key displayed the exact new lower-l
 The expanded opt-in `NativeVisualPromptBenchTests` accepts a verified MT85 or MT86 input with its matching digest. Set `COINLINE_NATIVE_VISUAL_PROMPT_PHASE` to `baseline` or `edited` for an independent single-stage bench, using the previously verified corresponding terminal state for the latter. The default remains `both`. The retry integration run passed three tests, including both independent row preservation checks and the actual edited-only receipt. The initial failed run remains separate evidence.
 
 Both primary and secondary edited off-hook prompts and normal two-language switching are qualified on this graphical profile. Additional languages, other message states and display profiles, and physical equipment remain distinct acceptance requirements.
+
+## Native earlier two-line prompt qualification
+
+The same worksheet and selected-record observer were extended to the complete 2,801-byte MT27 and MT28 layouts. Independent baseline records matched their reviewed manifests. Both unchanged saves retained every byte, and each edited revision changed only one 20-cell row, preserving all other 2,781 bytes:
+
+- MT27 row 115: changed OR dial the number to OR dial the digits, preserving the leading space and the complete upper line.
+- MT28 row 117: changed sous le clavier to sous le clavier ici, preserving the upper line and its accented character.
+
+| Record and revision | Exact stored SHA-256 | Native application and panel |
+| --- | --- | --- |
+| MT27 baseline | `2c33ff87b430213bb96254574eefc30d167d113a06d70d7fcf5caf2864c25a85` | MT14 ACK, terminal clear, closed session, Completed 02 |
+| MT27 edited | `9be254ff6f22eacb91901362d332f3446767e276f9251741bf438a1ecfa7b389` | MT14 ACK, terminal clear, closed session, Completed 02 |
+| MT28 baseline | `80a51141007efacbcc37f99bdb63c70f7343e89d6c35066123b70c11340058e9` | MT14 ACK, terminal clear, closed session, Completed 02 |
+| MT28 edited | `efd6d5026da622e98b0245dd320b41ca536fbb9a1ffaec4ed97488aff449bab0` | MT14 ACK, terminal clear, closed session, Completed 02 |
+
+Each original batch contained its selected record only. The actual two-line Multi-pay terminal displayed the expected baseline after receipt, then the exact independently edited wording. Comparing the native screenshots confined the visual changes to the lower-line edited word. MT27 did not change the French screenshot, and MT28 did not change the previously edited English screenshot. The ordinary language key switched between the two screens and back.
+
+A separate warm restart without a Manager listener reproduced both edited-language screenshots and the return to English byte for byte. Raw display cells independently matched both complete padded lines, including the retained French accent. All five native runs returned on-hook and exited normally, with no number or payment entered and no voice call placed.
+
+The opt-in `NativeVisualPromptBenchTests` now selects the exact earlier or later target layout from the validated record type. Run separately against a fresh isolated database for each record with its corresponding matching digest, using the same gates described above. Both earlier host runs passed five tests each, including the four independent earlier/later row-preservation tests and the actual two-stage selected receipt observer.
+
+The two primary display families now have independent English and French selected-edit, normal language-switch and disconnected-retention evidence. This does not establish other messages, additional languages, untested target profiles or physical equipment.
