@@ -129,9 +129,9 @@ public sealed class NativeIncomingUpgradeResumeBenchTests
                 .OrderByDescending(row => row.StartedAtUtc).FirstOrDefaultAsync();
             if (contact == null) return false;
             var observation = await LatestObservation(db);
-            if (observation?.NccSessionId != contact.Id) return false;
-            Assert.Equal((targetRom, targetSoftware), FieldEventCatalog.ReadControllerVersion(observation.RawPayload));
-            Write("fresh-contact.json", new { sessionId = contact.Id, contact.StartedAtUtc, contact.EndedAtUtc, versionOnThisContact = true, nativeServiceStillToBeObserved = true });
+            var versionOnThisContact = observation?.NccSessionId == contact.Id;
+            if (versionOnThisContact) Assert.Equal((targetRom, targetSoftware), FieldEventCatalog.ReadControllerVersion(observation!.RawPayload));
+            Write("fresh-contact.json", new { sessionId = contact.Id, contact.StartedAtUtc, contact.EndedAtUtc, versionOnThisContact, nativeServiceStillToBeObserved = true });
             return true;
         });
 

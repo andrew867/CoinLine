@@ -160,11 +160,11 @@ public sealed class IncomingCodeDeliveryService(HostPlatformDbContext db, IFirmw
                 var previous = ReadAcknowledgedPrefix(job, approvedBlocks);
                 if (previous == null) return null;
                 // A full reason-2 repeat starts the approved stream again.
-                // A reason-1 repeat may request precisely the remaining
-                // suffix after fully acknowledged records, not an arbitrary
-                // subset, a new block, or an unaudited initial replay.
+                // Both observed request reasons may request precisely the
+                // remaining suffix after fully acknowledged records, not an
+                // arbitrary subset, a new block or an unaudited initial replay.
                 if (requestReason == 2 && blocks.SequenceEqual(approvedBlocks)) acknowledgedBefore = [];
-                else if (requestReason == 1 && previous.Length > 0 && previous.Length < approvedBlocks.Length &&
+                else if ((requestReason is 1 or 2) && previous.Length > 0 && previous.Length < approvedBlocks.Length &&
                     blocks.SequenceEqual(approvedBlocks.Skip(previous.Length))) acknowledgedBefore = previous;
                 else return null;
             }

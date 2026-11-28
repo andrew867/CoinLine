@@ -63,9 +63,14 @@ public sealed class PostgresFirmwareConfigurationTransitionTests
     public Task Incoming_code_server_recovers_an_older_initial_attempt_using_its_conservative_witnessed_prefix() =>
         Workflow(false, bindJob: true, serveJob: true, resumeAfterInterruption: true, remainingBlockRetry: true, legacyRemainderEvidence: true);
 
+    [PostgresIntegrationFact]
+    public Task Incoming_code_server_accepts_restart_reason_only_for_the_witnessed_remaining_block_suffix() =>
+        Workflow(false, bindJob: true, serveJob: true, resumeAfterInterruption: true, remainingBlockRetry: true,
+            legacyRemainderEvidence: true, restartRemainder: true);
+
     private static async Task Workflow(bool automatic, bool targetInstallContact = true, bool recover = false, bool bindJob = false,
         bool serveJob = false, bool cancelBeforeTransfer = false, bool resumeAfterInterruption = false, bool abandonAfterInterruption = false,
-        bool remainingBlockRetry = false, bool legacyRemainderEvidence = false)
+        bool remainingBlockRetry = false, bool legacyRemainderEvidence = false, bool restartRemainder = false)
     {
         var probe = new TcpListener(IPAddress.Loopback, 0); probe.Start();
         var port = ((IPEndPoint)probe.LocalEndpoint).Port;
@@ -386,12 +391,14 @@ public sealed class PostgresFirmwareConfigurationTransitionTests
                             var retained = await legacyDb.FirmwareUpdateJobs.SingleAsync(row => row.Id == retainedJobId);
                             retained.SafetyStateJson = JsonSerializer.Serialize(legacy); await legacyDb.SaveChangesAsync();
                         }
-                        remainderRequest = incoming.ToArray(); remainderRequest[37] &= 0xfe; // reason 1, exact witnessed suffix [1,2]
+                        remainderRequest = incoming.ToArray(); remainderRequest[37] &= 0xfe; // exact witnessed suffix [1,2]
+                        if (restartRemainder) remainderRequest[1] = 2;
                         var omitUnacknowledged = remainderRequest.ToArray(); omitUnacknowledged[37] &= 0xfd;
                         await RejectIncoming(omitUnacknowledged);
                         var addUnapproved = remainderRequest.ToArray(); addUnapproved[37] |= 0x08; await RejectIncoming(addUnapproved);
                         var wrongAuth = remainderRequest.ToArray(); wrongAuth[29] ^= 0x01; await RejectIncoming(wrongAuth);
-                        var unobservedForm = remainderRequest.ToArray(); unobservedForm[1] = 2; await RejectIncoming(unobservedForm);
+                        var otherInvalidSubset = omitUnacknowledged.ToArray(); otherInvalidSubset[1] = (byte)(restartRemainder ? 1 : 2);
+                        await RejectIncoming(otherInvalidSubset);
                         await RejectIncoming(incoming); // a replay of the complete reason-1 request remains denied
                     }
                 }
