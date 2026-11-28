@@ -345,6 +345,13 @@ public sealed class PostgresFirmwareConfigurationTransitionTests
                 Assert.Equal("LABNEW", beforeConfiguration.GetProperty("targetVersionObservation").GetProperty("partNumber").GetString());
                 Assert.False(beforeConfiguration.GetProperty("targetConfigurationAcknowledged").GetBoolean());
                 Assert.False(beforeConfiguration.GetProperty("firmwareUpdateVerified").GetBoolean());
+                var reportSession = beforeConfiguration.GetProperty("targetVersionObservation").GetProperty("nccSessionId").GetGuid();
+                var observationsPath = $"/api/ncc/sessions/{reportSession}/firmware-update-observations";
+                using (var anonymousObservationClient = factory.CreateClient())
+                using (var denied = await anonymousObservationClient.GetAsync(observationsPath)) Assert.Equal(HttpStatusCode.Unauthorized, denied.StatusCode);
+                var pendingObservation = Assert.Single((await client.GetFromJsonAsync<JsonElement>(observationsPath)).GetProperty("observations").EnumerateArray());
+                Assert.Equal("LABNEW", pendingObservation.GetProperty("partNumber").GetString());
+                Assert.False(pendingObservation.GetProperty("firmwareUpdateVerified").GetBoolean());
                 var expected = TableDistributionService.OrderVersionsForDownload(target.Versions.ToArray())
                     .Select(TableDistributionService.GetEffectivePayload).ToArray();
                 await ExchangeDownload([44, 1], expected);
@@ -359,6 +366,11 @@ public sealed class PostgresFirmwareConfigurationTransitionTests
                 Assert.True(verified.GetProperty("targetConfigurationAcknowledged").GetBoolean());
                 Assert.Equal("A002", verified.GetProperty("targetVersionObservation").GetProperty("software").GetString());
                 Assert.NotEqual(JsonValueKind.Null, verified.GetProperty("targetVersionObservation").GetProperty("nccSessionId").ValueKind);
+                var sessionObservation = Assert.Single((await client.GetFromJsonAsync<JsonElement>(observationsPath)).GetProperty("observations").EnumerateArray());
+                Assert.True(sessionObservation.GetProperty("firmwareUpdateVerified").GetBoolean());
+                Assert.Equal("LABNEW", sessionObservation.GetProperty("partNumber").GetString());
+                Assert.Equal("A002", sessionObservation.GetProperty("software").GetString());
+                Assert.Equal(Guid.Parse(winner.Split('/').Last()), sessionObservation.GetProperty("jobId").GetGuid());
                 CryptographicOperations.ZeroMemory(incoming);
                 File.Delete(file); Directory.Delete(Path.GetDirectoryName(file)!); storage.Delete();
                 return;
