@@ -82,9 +82,9 @@ internal sealed class NativeSelectedTableBench(
         return batch;
     }
 
-    internal async Task ObserveAsync(Guid batchId, string label, byte[] expected)
+    internal async Task ObserveAsync(Guid batchId, string label, byte[] expected, TimeSpan? observationTimeout = null)
     {
-        var deadline = DateTime.UtcNow.AddMinutes(12);
+        var deadline = DateTime.UtcNow + (observationTimeout ?? TimeSpan.FromMinutes(12));
         string? previous = null;
         while (DateTime.UtcNow < deadline)
         {

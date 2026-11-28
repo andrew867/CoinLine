@@ -10,6 +10,7 @@ internal sealed class NativeVisualPromptFact : FactAttribute
     internal const string WireIdVariable = "COINLINE_NATIVE_VISUAL_PROMPT_WIRE_ID";
     internal const string RecordVariable = "COINLINE_NATIVE_VISUAL_PROMPT_RECORD";
     internal const string DigestVariable = "COINLINE_NATIVE_VISUAL_PROMPT_SHA256";
+    internal const string PhaseVariable = "COINLINE_NATIVE_VISUAL_PROMPT_PHASE";
 
     public NativeVisualPromptFact()
     {
@@ -50,21 +51,25 @@ public sealed class NativeVisualPromptBenchTests
             TablePayloadHasher.Sha256Hex(baseline).ToLowerInvariant());
         var edited = Edit(baseline);
         var number = baseline[0];
+        var phase = Environment.GetEnvironmentVariable(NativeVisualPromptFact.PhaseVariable) ?? "both";
+        Assert.Contains(phase, new[] { "both", "baseline", "edited" });
         var directory = Environment.GetEnvironmentVariable(NativeVisualPromptFact.DirectoryVariable)!;
         var wireId = Environment.GetEnvironmentVariable(NativeVisualPromptFact.WireIdVariable)!;
         await using var bench = await NativeSelectedTableBench.StartAsync(directory, wireId,
             FirmwareTableProfiles.GraphicalMultiPay180, "mtr20-multipay-graphical", number,
             number == 85 ? "Primary visual prompts" : "Secondary visual prompts");
-        await Deliver(baseline, 1, "baseline");
-        await bench.WaitForGateAsync("edit.ready", TimeSpan.FromMinutes(15));
-        await Deliver(edited, 2, "edited");
+        if (phase is "both" or "baseline") await Deliver(baseline, 1, "baseline");
+        if (phase == "both") await bench.WaitForGateAsync("edit.ready", TimeSpan.FromMinutes(15));
+        if (phase is "both" or "edited") await Deliver(edited, 2, "edited");
 
         async Task Deliver(byte[] payload, int revision, string label)
         {
             var batch = await bench.QueueAsync(payload, revision);
             bench.Write($"ready-{label}.json", new { port = bench.Port, batchId = batch.Id,
                 sha256 = TablePayloadHasher.Sha256Hex(payload), recordNumber = number });
-            await bench.ObserveAsync(batch.Id, label, payload);
+            // Large prompt records include manual panel setup and serial transfer
+            // time. Retain the same real receipt assertions with a bounded bench window.
+            await bench.ObserveAsync(batch.Id, label, payload, TimeSpan.FromMinutes(24));
         }
     }
 
