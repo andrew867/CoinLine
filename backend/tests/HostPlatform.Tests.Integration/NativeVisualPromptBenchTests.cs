@@ -17,20 +17,27 @@ internal sealed class NativeVisualPromptFact : FactAttribute
             string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(RecordVariable)) ||
             string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(DigestVariable)) ||
             string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(PostgresIntegrationFact.ConnectionVariable)))
-            Skip = "Requires an isolated PostgreSQL database, verified complete MT85 and independently operated graphical terminal.";
+            Skip = "Requires an isolated PostgreSQL database, verified complete visual prompt record and independently operated graphical terminal.";
     }
 }
 
 [Collection("PostgreSQL integration")]
 public sealed class NativeVisualPromptBenchTests
 {
-    [Fact]
-    public void Off_hook_prompt_edit_retains_every_other_row()
+    [Theory]
+    [InlineData(85)]
+    [InlineData(86)]
+    public void Off_hook_prompt_edit_retains_every_other_row(int number)
     {
         var synthetic = Enumerable.Repeat((byte)' ', 8001).ToArray();
-        synthetic[0] = 85;
-        Encoding.ASCII.GetBytes("Deposit coin, insert").CopyTo(synthetic, 1 + 114 * 20);
-        Encoding.ASCII.GetBytes("card or dial number ").CopyTo(synthetic, 1 + 115 * 20);
+        synthetic[0] = (byte)number;
+        var (row, _, original, _) = Prompt(number);
+        var layout = NativeTableLayouts.Find(number, synthetic, NativeTableLayouts.Later)!;
+        synthetic = layout.Apply(synthetic, new Dictionary<string, string>
+        {
+            [$"prompt-{row - 1}.text"] = number == 85 ? "Deposit coin, insert" : "Insérez votre carte",
+            [$"prompt-{row}.text"] = original
+        });
         synthetic[^1] = 0xD6;
         Edit(synthetic);
     }
@@ -42,10 +49,12 @@ public sealed class NativeVisualPromptBenchTests
         Assert.Equal(Environment.GetEnvironmentVariable(NativeVisualPromptFact.DigestVariable)!.ToLowerInvariant(),
             TablePayloadHasher.Sha256Hex(baseline).ToLowerInvariant());
         var edited = Edit(baseline);
+        var number = baseline[0];
         var directory = Environment.GetEnvironmentVariable(NativeVisualPromptFact.DirectoryVariable)!;
         var wireId = Environment.GetEnvironmentVariable(NativeVisualPromptFact.WireIdVariable)!;
         await using var bench = await NativeSelectedTableBench.StartAsync(directory, wireId,
-            FirmwareTableProfiles.GraphicalMultiPay180, "mtr20-multipay-graphical", 85, "Primary visual prompts");
+            FirmwareTableProfiles.GraphicalMultiPay180, "mtr20-multipay-graphical", number,
+            number == 85 ? "Primary visual prompts" : "Secondary visual prompts");
         await Deliver(baseline, 1, "baseline");
         await bench.WaitForGateAsync("edit.ready", TimeSpan.FromMinutes(15));
         await Deliver(edited, 2, "edited");
@@ -54,7 +63,7 @@ public sealed class NativeVisualPromptBenchTests
         {
             var batch = await bench.QueueAsync(payload, revision);
             bench.Write($"ready-{label}.json", new { port = bench.Port, batchId = batch.Id,
-                sha256 = TablePayloadHasher.Sha256Hex(payload), recordNumber = 85 });
+                sha256 = TablePayloadHasher.Sha256Hex(payload), recordNumber = number });
             await bench.ObserveAsync(batch.Id, label, payload);
         }
     }
@@ -62,16 +71,25 @@ public sealed class NativeVisualPromptBenchTests
     private static byte[] Edit(byte[] baseline)
     {
         Assert.Equal(8001, baseline.Length);
-        Assert.Equal(85, baseline[0]);
-        Assert.Equal("Deposit coin, insert", Encoding.ASCII.GetString(baseline, 1 + 114 * 20, 20));
-        Assert.Equal("card or dial number ", Encoding.ASCII.GetString(baseline, 1 + 115 * 20, 20));
-        var layout = NativeTableLayouts.Find(85, baseline, NativeTableLayouts.Later)!;
+        var number = baseline[0];
+        var (row, upper, original, replacement) = Prompt(number);
+        var layout = NativeTableLayouts.Find(number, baseline, NativeTableLayouts.Later)!;
+        var fields = layout.Sections.SelectMany(section => section.Fields).ToDictionary(field => field.Key);
+        Assert.Equal(upper, fields[$"prompt-{row - 1}.text"].Read(baseline));
+        Assert.Equal(original, fields[$"prompt-{row}.text"].Read(baseline));
         Assert.Equal(baseline, layout.Apply(baseline, new Dictionary<string, string>()));
-        var edited = layout.Apply(baseline, new Dictionary<string, string> { ["prompt-115.text"] = "card or dial digits" });
+        var edited = layout.Apply(baseline, new Dictionary<string, string> { [$"prompt-{row}.text"] = replacement });
         var expected = baseline.ToArray();
-        Encoding.ASCII.GetBytes("card or dial digits ").CopyTo(expected, 1 + 115 * 20);
+        Encoding.ASCII.GetBytes(replacement.PadRight(20)).CopyTo(expected, 1 + row * 20);
         Assert.Equal(expected, edited);
         Assert.Equal(edited, layout.Apply(edited, new Dictionary<string, string>()));
         return edited;
     }
+
+    private static (int Row, string Upper, string Original, string Replacement) Prompt(int number) => number switch
+    {
+        85 => (115, "Deposit coin, insert", "card or dial number", "card or dial digits"),
+        86 => (117, "Insérez votre carte", "sous le clavier", "sous le clavier ici"),
+        _ => throw new InvalidOperationException("Select a verified MT85 or MT86 prompt record.")
+    };
 }
