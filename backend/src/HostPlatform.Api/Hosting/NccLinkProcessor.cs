@@ -1127,7 +1127,7 @@ internal sealed class NccLinkProcessor(
                 return;
             }
 
-            _lastTimeSync = await WriteMessageAsync(stream, request.TerminalId, DlogTimeSyncWire.EncodeResponse(DateTime.UtcNow));
+            _lastTimeSync = await WriteMessageAsync(stream, request.TerminalId, DlogTimeSyncWire.EncodeResponse(clock.GetUtcNow().UtcDateTime));
             _timeSyncAwaitingAck = true;
 
             logger.LogInformation("NCC time sync sent for session {SessionId}.", _session.Id);
