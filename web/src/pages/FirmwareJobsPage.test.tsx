@@ -25,37 +25,35 @@ function setup(allowLiveFlashing: boolean, liveDlaEnabled: boolean, stored = tru
   render(<MemoryRouter><FirmwareJobsPage /></MemoryRouter>)
 }
 
-it.each([[false, false], [true, false], [false, true]])('keeps public and incomplete policy jobs simulation-only', async (policy, dla) => {
+it.each([[false, false], [true, false], [false, true]])('does not create a simulated job when live policy is disabled', async (policy, dla) => {
   setup(policy, dla)
   await screen.findByRole('option', { name: 'Fixture phone' })
   expect(screen.queryByRole('checkbox', { name: /Prepare for live execution/ })).not.toBeInTheDocument()
-  fireEvent.click(screen.getByRole('button', { name: 'Queue simulation job' }))
-  await waitFor(() => expect(apiPost).toHaveBeenCalledWith('/api/terminals/fixture-phone/firmware-jobs', { firmwarePackageId: 'fixture-package', simulationMode: true }))
+  const button = screen.getByRole('button', { name: 'Prepare live update' })
+  expect(button).toBeDisabled()
+  fireEvent.click(button)
+  expect(apiPost).not.toHaveBeenCalled()
 })
 
-it('permits explicit live-capable preparation with both gates enabled but does not start delivery', async () => {
+it('defaults to live preparation with both gates enabled but does not start delivery', async () => {
   setup(true, true)
-  const prepare = await screen.findByRole('checkbox', { name: /Prepare for live execution/ })
   await screen.findByRole('option', { name: 'Fixture phone' })
-  expect(prepare).not.toBeChecked()
-  fireEvent.click(prepare)
-  expect(screen.getByText(/No terminal contact or code transfer is started/)).toBeVisible()
+  expect(screen.queryByRole('checkbox', { name: /Prepare for live execution/ })).not.toBeInTheDocument()
+  expect(await screen.findByText(/No terminal contact or code transfer is started/)).toBeVisible()
   await screen.findByRole('option', { name: /primary · 4 B/ })
   expect(screen.getByLabelText('Registered artifact')).toHaveValue('stored-fixture')
   expect(screen.queryByRole('option', { name: /metadata/ })).not.toBeInTheDocument()
-  fireEvent.click(screen.getByRole('button', { name: 'Prepare live-capable job' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Prepare live update' }))
   await waitFor(() => expect(apiPost).toHaveBeenCalledWith('/api/terminals/fixture-phone/firmware-jobs', { firmwarePackageId: 'fixture-package', firmwareArtifactId: 'stored-fixture', simulationMode: false }))
   expect(apiPost).toHaveBeenCalledTimes(1)
-  expect(await screen.findByRole('button', { name: 'Queue simulation job' })).toBeVisible()
-  expect(prepare).not.toBeChecked()
+  expect(await screen.findByRole('button', { name: 'Prepare live update' })).toBeVisible()
 })
 
 it('does not prepare a live job for metadata only or reuse a previous package selection', async () => {
   setup(true, true)
-  fireEvent.click(await screen.findByRole('checkbox', { name: /Prepare for live execution/ }))
   await screen.findByRole('option', { name: /primary · 4 B/ })
   fireEvent.change(screen.getByLabelText('Package', { exact: true }), { target: { value: 'other-package' } })
-  expect(screen.getByRole('button', { name: 'Prepare live-capable job' })).toBeDisabled()
+  expect(screen.getByRole('button', { name: 'Prepare live update' })).toBeDisabled()
   expect(await screen.findByText(/No matching stored artifact/)).toBeVisible()
   expect(screen.getByRole('link', { name: 'Open package' })).toHaveAttribute('href', '/firmware/packages/other-package')
   expect(apiPost).not.toHaveBeenCalled()

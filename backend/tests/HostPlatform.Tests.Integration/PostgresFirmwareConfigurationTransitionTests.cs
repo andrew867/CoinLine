@@ -219,6 +219,9 @@ public sealed class PostgresFirmwareConfigurationTransitionTests
             Assert.Equal(scheduleId, detail.GetProperty("codeScheduleId").GetGuid());
             Assert.False(detail.GetProperty("liveExecutionConfigured").GetBoolean());
             Assert.Equal(serveJob, detail.GetProperty("incomingCodeServerListening").GetBoolean());
+            Assert.False(detail.GetProperty("simulationMode").GetBoolean());
+            Assert.Contains(detail.GetProperty("steps").EnumerateArray(), step => step.GetProperty("name").GetString() == "incoming_preflight");
+            Assert.DoesNotContain(detail.GetProperty("steps").EnumerateArray(), step => step.GetProperty("name").GetString() == "dla_xmodem_transport");
             Assert.Equal(serveJob ? 2 : 1, detail.GetProperty("incomingAttemptLimit").GetInt32());
             Assert.Equal(0, detail.GetProperty("incomingAttemptCount").GetInt32());
             using (var outbound = await client.PostAsync(winner + "/execute-live", null))
@@ -327,6 +330,8 @@ public sealed class PostgresFirmwareConfigurationTransitionTests
                 using var state = JsonDocument.Parse(outcome.GetProperty("safetyStateJson").GetString()!);
                 Assert.False(state.RootElement.GetProperty("targetVersionVerified").GetBoolean());
                 Assert.False(state.RootElement.GetProperty("serviceVerified").GetBoolean());
+                Assert.False(outcome.GetProperty("firmwareUpdateVerified").GetBoolean());
+                Assert.Equal(JsonValueKind.Null, outcome.GetProperty("targetVersionObservation").ValueKind);
                 await RejectIncoming(incoming); await RejectIncoming(resume);
                 await RejectActivation();
                 await AssertSourceUnchanged();
@@ -336,6 +341,10 @@ public sealed class PostgresFirmwareConfigurationTransitionTests
                 Assert.True(activation.IsSuccessStatusCode, await activation.Content.ReadAsStringAsync());
                 var incomingActivated = await activation.Content.ReadFromJsonAsync<JsonElement>();
                 var targetBatch = incomingActivated.GetProperty("targetBatchId").GetGuid();
+                var beforeConfiguration = await client.GetFromJsonAsync<JsonElement>(winner);
+                Assert.Equal("LABNEW", beforeConfiguration.GetProperty("targetVersionObservation").GetProperty("partNumber").GetString());
+                Assert.False(beforeConfiguration.GetProperty("targetConfigurationAcknowledged").GetBoolean());
+                Assert.False(beforeConfiguration.GetProperty("firmwareUpdateVerified").GetBoolean());
                 var expected = TableDistributionService.OrderVersionsForDownload(target.Versions.ToArray())
                     .Select(TableDistributionService.GetEffectivePayload).ToArray();
                 await ExchangeDownload([44, 1], expected);
@@ -345,6 +354,11 @@ public sealed class PostgresFirmwareConfigurationTransitionTests
                 Assert.Equal(DownloadBatchStatus.Completed, finalBatch.Status);
                 Assert.Equal(expected.Length, finalBatch.Items.Count); Assert.All(finalBatch.Items, row => Assert.True(row.Succeeded));
                 Assert.Equal(later.Id, (await finalDb.Terminals.FindAsync(phone.Id))!.FirmwareVersionId);
+                var verified = await client.GetFromJsonAsync<JsonElement>(winner);
+                Assert.True(verified.GetProperty("firmwareUpdateVerified").GetBoolean());
+                Assert.True(verified.GetProperty("targetConfigurationAcknowledged").GetBoolean());
+                Assert.Equal("A002", verified.GetProperty("targetVersionObservation").GetProperty("software").GetString());
+                Assert.NotEqual(JsonValueKind.Null, verified.GetProperty("targetVersionObservation").GetProperty("nccSessionId").ValueKind);
                 CryptographicOperations.ZeroMemory(incoming);
                 File.Delete(file); Directory.Delete(Path.GetDirectoryName(file)!); storage.Delete();
                 return;
@@ -362,7 +376,8 @@ public sealed class PostgresFirmwareConfigurationTransitionTests
                 { firmwarePackageId = packageId, firmwareArtifactId = artifactId, simulationMode = false });
                 creation.EnsureSuccessStatusCode();
                 string path = "/api/firmware/jobs/" + (await creation.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
-                using var simulation = await client.PostAsync(path + "/simulate", null); simulation.EnsureSuccessStatusCode();
+                using var missingTransition = await client.PostAsJsonAsync(path + "/approve", new { rollbackNotes = notes });
+                Assert.Equal(HttpStatusCode.BadRequest, missingTransition.StatusCode);
                 return path;
             }
             Task<HttpResponseMessage> Approve(string path) => client.PostAsJsonAsync(path + "/approve", new { rollbackNotes = notes, codeTransitionId = planId, maximumIncomingAttempts = serveJob ? 2 : 1 });

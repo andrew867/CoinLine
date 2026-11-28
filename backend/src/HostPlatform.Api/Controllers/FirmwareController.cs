@@ -8,6 +8,7 @@ using HostPlatform.Api.Services;
 using HostPlatform.Domain;
 using HostPlatform.Firmware;
 using HostPlatform.Infrastructure.Persistence;
+using HostPlatform.Protocols.Dlog;
 using HostPlatform.Protocols.Tables;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -47,7 +48,7 @@ public sealed class FirmwareController(
             incomingCodeServerConfigured = IncomingConfigured(),
             incomingCodeServerListening = incomingState.Listening,
             hardwareValidationNotice = PolicyNotice(
-                "DLA/XMODEM and field flash paths remain HARDWARE_VALIDATION_REQUIRED until certified; simulation-first only. Live execute needs Firmware:AllowLiveFlashing and COINLINE_FIRMWARE_LIVE_DLA_ENABLED.")
+                "DLA/XMODEM and field flash paths remain HARDWARE_VALIDATION_REQUIRED until certified. Live job preparation requires Firmware:AllowLiveFlashing and COINLINE_FIRMWARE_LIVE_DLA_ENABLED.")
         });
     }
 
@@ -549,6 +550,41 @@ public sealed class FirmwareController(
             rollback = new { r.Id, r.BackupNotes, r.RecoveryStepsJson };
         }
 
+        // A completed host transfer is not a report of the running target.
+        // Correlate the actual matched version record and exact activated
+        // configuration batch instead of trusting a registry label or status.
+        object? targetVersionObservation = null;
+        var targetConfigurationAcknowledged = false;
+        var transport = j.Steps.Where(row => row.Name == "live_code_transport").MaxBy(row => row.StepIndex);
+        var claim = transport == null ? null : j.Steps.SingleOrDefault(row => row.Name == "live_code_claim" && row.StepIndex == transport.StepIndex - 1);
+        if (!j.SimulationMode && j.CodeTransitionId is { } planId && transport?.Succeeded == true && claim?.Succeeded == true)
+        {
+            var plan = await db.FirmwareConfigurationTransitions.AsNoTracking().SingleOrDefaultAsync(row => row.Id == planId &&
+                row.TerminalId == j.TerminalId && row.CodeScheduleId == j.CodeScheduleId && row.ActivatedAtUtc != null && row.RecoveredAtUtc == null, ct);
+            if (plan?.TargetObservationId is { } observationId)
+            {
+                var observation = await db.DlogTransactions.AsNoTracking().SingleOrDefaultAsync(row => row.Id == observationId &&
+                    row.TerminalId == j.TerminalId && row.NccSessionId != null && row.NccSession!.TerminalId == j.TerminalId &&
+                    row.NccSession.Status != NccSessionStatus.Active && row.NccVersionObservation != null &&
+                    row.Direction == (int)DlogDirection.TerminalToHost && row.MessageType == FieldEventCatalog.SoftwareVersionMessageType &&
+                    row.RawPayload.Length == FieldEventCatalog.SoftwareVersionRecordLength && row.CapturedAtUtc >= claim.CreatedAtUtc, ct);
+                if (observation != null && FieldEventCatalog.ReadControllerVersion(observation.RawPayload) ==
+                    (plan.TargetControllerRom, plan.TargetControllerSoftware))
+                {
+                    targetVersionObservation = new { partNumber = plan.TargetControllerRom, software = plan.TargetControllerSoftware,
+                        observedAtUtc = observation.CapturedAtUtc, nccSessionId = observation.NccSessionId };
+                    if (plan.TargetBatchId is { } batchId)
+                    {
+                        var batch = await db.DownloadBatches.AsNoTracking().Include(row => row.Items).SingleOrDefaultAsync(row => row.Id == batchId &&
+                            row.TerminalId == j.TerminalId && row.TableSetId == plan.TargetTableSetId && row.Scope == DownloadScope.Full &&
+                            row.Status == DownloadBatchStatus.Completed && row.NccSessionId != null &&
+                            row.NccSession!.TerminalId == j.TerminalId && row.NccSession.Status != NccSessionStatus.Active, ct);
+                        targetConfigurationAcknowledged = batch != null && batch.Items.Count > 0 && batch.Items.All(item => item.Succeeded);
+                    }
+                }
+            }
+        }
+
         return Ok(new
         {
             j.Id,
@@ -572,6 +608,9 @@ public sealed class FirmwareController(
             rollBackPlan = rollback,
             liveExecutionConfigured = j.CodeTransitionId == null && executionPolicy.AllowLiveFlashing && dlOptions.Value.LiveDlaEnabled && TransportPresentation().Configured,
             incomingCodeServerListening = incomingState.Listening,
+            targetVersionObservation,
+            targetConfigurationAcknowledged,
+            firmwareUpdateVerified = targetVersionObservation != null && targetConfigurationAcknowledged,
             hardwareValidationNotice = j.SimulationMode && executionPolicy.AllowLiveFlashing && dlOptions.Value.LiveDlaEnabled
                 ? "This job is a simulation. Live execution must use a separately approved non-simulation job."
                 : PolicyNotice("Live modem flashing disabled unless Firmware:AllowLiveFlashing; see the firmware transport reference.")

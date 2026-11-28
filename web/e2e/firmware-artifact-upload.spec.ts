@@ -40,7 +40,7 @@ test('uploads a matching artifact and approves the exact scheduled job without t
     }
     if (url.pathname === jobEndpoint && request.method() === 'GET') return route.fulfill({ json: {
       id: 'fixture-job', terminalId: phoneId, firmwarePackageId: packageId, firmwareArtifactId: artifactId,
-      status: simulated ? 4 : 2, simulationMode: false, liveExecutionConfigured: false, incomingCodeServerListening: true, safetyStateJson: '{}',
+      status: approved ? 4 : 2, simulationMode: false, liveExecutionConfigured: false, incomingCodeServerListening: true, safetyStateJson: '{}',
       approvedAtUtc: approved ? '2026-01-01T00:00:00Z' : null, approvedByOperatorId: approved ? 'fixture' : '',
       codeTransitionId: approved ? 'fixture-transition' : null, codeScheduleId: approved ? 'fixture-schedule' : null,
       incomingAttemptLimit: approved ? 2 : 1, incomingAttemptCount: 0, incomingRetryEligible: false,
@@ -69,22 +69,20 @@ test('uploads a matching artifact and approves the exact scheduled job without t
   await expect(page.getByText('File present · Primary')).toBeVisible()
   expect(uploaded).toBe(true)
   await page.goto('/firmware/jobs')
-  const prepare = page.getByRole('checkbox', { name: /Prepare for live execution/ })
-  await expect(prepare).not.toBeChecked()
-  await prepare.check()
+  await expect(page.getByRole('checkbox', { name: /Prepare for live execution/ })).toHaveCount(0)
   await expect(page.getByText(/incoming code server is listening for approved scheduled callbacks/)).toBeVisible()
   await expect(page.getByLabel('Registered artifact')).toHaveValue(artifactId)
-  await page.getByRole('button', { name: 'Prepare live-capable job' }).click()
-  await expect(page.getByRole('button', { name: 'Queue simulation job' })).toBeVisible()
+  await page.getByRole('button', { name: 'Prepare live update' }).click()
+  await expect(page.getByRole('button', { name: 'Prepare live update' })).toBeVisible()
   expect(prepared).toBe(true)
   await page.goto('/firmware/jobs/fixture-job')
-  await page.getByRole('button', { name: 'Run simulation' }).click()
+  await expect(page.getByRole('button', { name: /Run.*simulation/ })).toHaveCount(0)
   await page.getByLabel('Delivery configuration').selectOption('fixture-transition')
   await page.getByLabel('Maximum incoming attempts (including initial)').selectOption('2')
-  await page.getByRole('button', { name: 'Approve (after simulation)' }).click()
+  await page.getByRole('button', { name: 'Approve live update' }).click()
   await expect(page.getByText(/Approval bound to terminal-initiated delivery/)).toContainText('fixture-schedule')
   await expect(page.getByText(/Waiting for the scheduled terminal callback/)).toBeVisible()
   await expect(page.getByText(/Attempts: 0\/2/)).toBeVisible()
   await expect(page.getByRole('button', { name: /Execute live/ })).toHaveCount(0)
-  expect(simulated).toBe(true); expect(approved).toBe(true); expect(liveRequests).toBe(0)
+  expect(simulated).toBe(false); expect(approved).toBe(true); expect(liveRequests).toBe(0)
 })

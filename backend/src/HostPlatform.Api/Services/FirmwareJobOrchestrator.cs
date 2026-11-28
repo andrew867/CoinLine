@@ -395,8 +395,10 @@ public sealed class FirmwareJobOrchestrator(
         if (job.ApprovedAtUtc.HasValue)
             throw new InvalidOperationException("Job already approved.");
 
-        if (job.Status != FirmwareUpdateJobStatus.Completed)
-            throw new InvalidOperationException("Approve after successful simulation — job status must be Completed.");
+        var directIncoming = !job.SimulationMode && codeTransitionId.HasValue &&
+            job.Status == FirmwareUpdateJobStatus.PendingApproval;
+        if (job.Status != FirmwareUpdateJobStatus.Completed && !directIncoming)
+            throw new InvalidOperationException("Choose a staged incoming transition for a new live job, or complete the legacy job's preflight.");
 
         var failed = job.SafetyChecks.Where(c => !c.Passed && c.Code is "checksum_registry" or "compatibility").ToList();
         if (failed.Count > 0)
@@ -406,6 +408,29 @@ public sealed class FirmwareJobOrchestrator(
         {
             await BindCodeTransitionAsync(job, codeTransitionId.Value, ct);
             job.IncomingAttemptLimit = maximumIncomingAttempts ?? 1;
+            if (directIncoming)
+            {
+                // This is actual artifact and schedule validation, not a
+                // simulated transfer. The durable claim still occurs only on
+                // the independently matched terminal callback.
+                job.Status = FirmwareUpdateJobStatus.Completed;
+                job.SafetyStateJson = JsonSerializer.Serialize(new
+                {
+                    mode = "incoming_preflight",
+                    registeredArtifactVerified = true,
+                    reviewedScheduleVerified = true,
+                    targetVersionVerified = false,
+                    serviceVerified = false
+                }, JsonOpts);
+                db.FirmwareUpdateSteps.Add(new FirmwareUpdateStep
+                {
+                    FirmwareUpdateJobId = job.Id, StepIndex = 0, Name = "incoming_preflight",
+                    StepStatus = FirmwareUpdateStepStatus.Succeeded, Succeeded = true,
+                    Detail = "Verified primary artifact, explicit source compatibility and current reviewed schedule. Waiting for actual terminal delivery."
+                });
+                await RecordSafetyCheckAsync(job.Id, "incoming_preflight", true,
+                    new { note = "Verified registered bytes and exact staged transition; no simulated transport." }, ct);
+            }
         }
 
         job.ApprovedAtUtc = DateTime.UtcNow;

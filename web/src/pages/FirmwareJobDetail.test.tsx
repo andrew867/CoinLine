@@ -40,7 +40,7 @@ it('does not offer simulation, cancellation or another live execution for a clai
   vi.mocked(apiGet).mockResolvedValueOnce({ ...base, status: 3 })
   open()
   expect(await screen.findByText(/Live execution is claimed or its outcome is uncertain/)).toBeVisible()
-  expect(screen.getByRole('button', { name: 'Run simulation' })).toBeDisabled()
+  expect(screen.queryByRole('button', { name: /Run.*simulation/ })).not.toBeInTheDocument()
   expect(screen.getByRole('button', { name: 'Cancel job' })).toBeDisabled()
   expect(screen.queryByRole('button', { name: /Execute live/ })).not.toBeInTheDocument()
 })
@@ -67,7 +67,7 @@ it('refreshes the job after a lost response instead of assuming no attempt occur
 
 it('approves the selected staged schedule and does not offer outbound execution for the bound job', async () => {
   const bound = { ...base, codeTransitionId: 'transition-fixture', codeScheduleId: 'schedule-fixture', incomingAttemptLimit: 2, incomingAttemptCount: 0 }
-  vi.mocked(apiGet).mockResolvedValueOnce({ ...base, approvedAtUtc: null })
+  vi.mocked(apiGet).mockResolvedValueOnce({ ...base, status: 2, approvedAtUtc: null })
     .mockResolvedValueOnce([{ id: 'transition-fixture', codeScheduleId: 'schedule-fixture', sourceControllerRom: 'LABOLD',
       sourceControllerSoftware: 'A001', targetControllerRom: 'LABNEW', targetControllerSoftware: 'A002' }])
     .mockResolvedValueOnce(bound)
@@ -75,12 +75,15 @@ it('approves the selected staged schedule and does not offer outbound execution 
   open()
   const option = await screen.findByRole('option', { name: 'LABOLD A001 to LABNEW A002' })
   expect(option).toBeVisible()
+  expect(screen.getByRole('button', { name: 'Approve live update' })).toBeDisabled()
+  expect(screen.queryByRole('button', { name: /Run.*simulation/ })).not.toBeInTheDocument()
   fireEvent.change(screen.getByLabelText('Delivery configuration'), { target: { value: 'transition-fixture' } })
   fireEvent.change(screen.getByLabelText('Maximum incoming attempts (including initial)'), { target: { value: '2' } })
-  fireEvent.click(screen.getByRole('button', { name: 'Approve (after simulation)' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Approve live update' }))
   await waitFor(() => expect(apiPost).toHaveBeenCalledWith('/api/firmware/jobs/job-fixture/approve',
     expect.objectContaining({ codeTransitionId: 'transition-fixture', maximumIncomingAttempts: 2 })))
   expect(await screen.findByText(/Approval bound to terminal-initiated delivery/)).toBeVisible()
+  expect(apiPostRaw).not.toHaveBeenCalled()
   expect(screen.queryByRole('button', { name: /Execute live/ })).not.toBeInTheDocument()
   expect(screen.getByRole('button', { name: 'Cancel job' })).toBeDisabled()
   fireEvent.click(screen.getByLabelText('Confirm cancel (audited)'))
@@ -123,6 +126,19 @@ it('reports completed incoming transport separately from an unobserved response 
   expect(await screen.findByRole('region', { name: 'Code delivery progress' })).toBeVisible()
   expect(screen.getByText('Completed', { exact: true })).toBeVisible()
   expect(screen.getByText('Not observed', { exact: true })).toBeVisible()
-  expect(screen.getByText(/Separate evidence required/)).toBeVisible()
+  expect(screen.getByText(/Separate terminal evidence required/)).toBeVisible()
+  expect(screen.queryByText(/Firmware update success/)).not.toBeInTheDocument()
   expect(screen.queryByRole('button', { name: /Execute live/ })).not.toBeInTheDocument()
+})
+
+it('displays host verification only with a matched reported part and target configuration evidence', async () => {
+  vi.mocked(apiGet).mockResolvedValueOnce({ ...base, codeTransitionId: 'transition-fixture', codeScheduleId: 'schedule-fixture',
+    steps: [{ ...liveStep, name: 'live_code_transport' }], targetConfigurationAcknowledged: true, firmwareUpdateVerified: true,
+    targetVersionObservation: { partNumber: 'LABNEW', software: 'A002', observedAtUtc: '2026-01-01T00:01:00Z', nccSessionId: 'new-session' }
+  })
+  open()
+  expect(await screen.findByText('LABNEW A002')).toBeVisible()
+  expect(screen.getByRole('link', { name: 'View version report' })).toHaveAttribute('href', '/ncc-sessions?sessionId=new-session')
+  expect(screen.getByText(/Firmware update success \(host verification\)/)).toBeVisible()
+  expect(screen.getByText(/does not certify persistent restart or terminal service/)).toBeVisible()
 })
