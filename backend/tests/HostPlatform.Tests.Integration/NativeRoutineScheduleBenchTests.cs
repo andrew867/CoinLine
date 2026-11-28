@@ -1,6 +1,8 @@
 using System.Globalization;
+using HostPlatform.Infrastructure.Persistence;
 using HostPlatform.Infrastructure.Tables;
 using HostPlatform.Protocols.Tables;
+using Microsoft.EntityFrameworkCore;
 
 namespace HostPlatform.Tests.Integration;
 
@@ -20,6 +22,19 @@ internal sealed class NativeRoutineScheduleFact : FactAttribute
     }
 }
 
+internal sealed class NativeRoutineEvidenceFact : FactAttribute
+{
+    internal const string ReplayVariable = "COINLINE_NATIVE_ROUTINE_REPLAY";
+
+    public NativeRoutineEvidenceFact()
+    {
+        if (Environment.GetEnvironmentVariable(ReplayVariable) != "1" ||
+            string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(NativeRoutineScheduleFact.WireIdVariable)) ||
+            string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(PostgresIntegrationFact.ConnectionVariable)))
+            Skip = "Requires the retained isolated native routine evidence database, read only.";
+    }
+}
+
 [Collection("PostgreSQL integration")]
 public sealed class NativeRoutineScheduleBenchTests
 {
@@ -30,6 +45,33 @@ public sealed class NativeRoutineScheduleBenchTests
         var source = NativeTableLayouts.CreateDraftTemplate(layout);
         source[20] = 0x53;
         Edit(source, new TimeOnly(12, 3, 4));
+    }
+
+    [Fact]
+    public void Redacted_clock_audit_requires_an_explicit_valid_non_retry_offer()
+    {
+        var session = Guid.NewGuid();
+        Assert.Equal(new NativeRoutineClockOffer(session, 3, new DateTime(2026, 1, 2, 3, 4, 5, DateTimeKind.Utc)),
+            NativeRoutineObservationReader.ReadOffer(session, """{"sequence":3,"offeredClockUtc":"2026-01-02T03:04:05Z","retransmission":false}"""));
+        Assert.Null(NativeRoutineObservationReader.ReadOffer(session, """{"sequence":3,"offeredClockUtc":"2026-01-02T03:04:05Z","retransmission":true}"""));
+        Assert.Null(NativeRoutineObservationReader.ReadOffer(session, """{"sequence":3,"offeredClockUtc":"2026-01-02T03:04:05Z"}"""));
+        Assert.Null(NativeRoutineObservationReader.ReadOffer(session, """{"sequence":3,"offeredClockUtc":"2026-01-02T03:04:05","retransmission":false}"""));
+    }
+
+    [NativeRoutineEvidenceFact]
+    public async Task Retained_native_observation_replays_routine_contact_and_redacted_clock_offers()
+    {
+        var options = new DbContextOptionsBuilder<HostPlatformDbContext>()
+            .UseNpgsql(Environment.GetEnvironmentVariable(PostgresIntegrationFact.ConnectionVariable)).Options;
+        await using var db = new HostPlatformDbContext(options);
+        Assert.True(db.Database.IsNpgsql());
+        var terminal = Assert.Single(await db.Terminals.AsNoTracking().ToListAsync());
+        Assert.Equal("Independent Routine call schedule bench", terminal.DisplayName);
+        Assert.Equal(Environment.GetEnvironmentVariable(NativeRoutineScheduleFact.WireIdVariable), terminal.TerminalIdHex);
+        var observed = await NativeRoutineObservationReader.ReadAsync(db, terminal.Id, terminal.TerminalIdHex);
+        Assert.Single(observed.ContactIds);
+        Assert.True(observed.ClockOffers.Length >= 2, "Both normal selected transfer clock offers must survive redaction.");
+        Assert.All(observed.ClockOffers, offer => Assert.Equal(DateTimeKind.Utc, offer.Offered.Kind));
     }
 
     [NativeRoutineScheduleFact]
