@@ -86,3 +86,45 @@ test('uploads a matching artifact and approves the exact scheduled job without t
   await expect(page.getByRole('button', { name: /Execute live/ })).toHaveCount(0)
   expect(simulated).toBe(false); expect(approved).toBe(true); expect(liveRequests).toBe(0)
 })
+
+test('shows matched target update evidence on the exact NCC session without inventing an alarm', async ({ page, baseURL }) => {
+  if (!baseURL) throw new Error('A local fixture origin is required.')
+  const origin = new URL(baseURL).origin, token = 'fixture-version-observer', sessionId = 'fixture-target-report'
+  let acknowledged = false
+  const consoleErrors: string[] = []
+  page.on('console', message => { if (message.type() === 'error') consoleErrors.push(message.text()) })
+  await page.route('**/*', async route => {
+    const request = route.request(), url = new URL(request.url())
+    if (url.origin !== origin) return route.abort()
+    if (!url.pathname.startsWith('/api/')) return route.continue()
+    if (url.pathname === '/api/auth/login') return route.fulfill({ json: { token, role: 'Admin', displayName: 'Fixture admin' } })
+    if (request.headers().authorization !== `Bearer ${token}`) return route.fulfill({ status: 401 })
+    if (url.pathname === '/api/operator/dashboard') return route.fulfill({ json: { terminalsByStatus: [], activeCraftSessions: 0,
+      openNccSessions: 0, failedDownloads: 0, uploadAlerts: { failed: 0, quarantined: 0 } } })
+    if (url.pathname === '/api/cards/reconciliation-pending') return route.fulfill({ json: { paymentCount: 0, paymentTotal: 0, callCount: 0 } })
+    if (url.pathname === '/api/field-events') return route.fulfill({ json: { total: 0, items: [] } })
+    if (url.pathname === '/api/sip-modem') return route.fulfill({ json: { listening: false } })
+    if (url.pathname === '/api/ncc/sessions') {
+      expect(url.searchParams.get('sessionId')).toBe(sessionId)
+      return route.fulfill({ json: [{ id: sessionId, terminalId: 'fixture-phone', status: 1, socketBound: false,
+        correlationId: 'Fixture target NCC session', startedAtUtc: '2026-01-01T00:00:00Z', endedAtUtc: '2026-01-01T00:00:10Z', lastFrameSampleHex: null }] })
+    }
+    if (url.pathname === `/api/ncc/sessions/${sessionId}` && url.searchParams.get('clockOnly') === 'true')
+      return route.fulfill({ json: { clockOffers: [] } })
+    if (url.pathname === `/api/ncc/sessions/${sessionId}/firmware-update-observations`)
+      return route.fulfill({ json: { observations: [{ jobId: 'fixture-update-job', partNumber: 'LABNEW', software: 'A002',
+        observedAtUtc: '2026-01-01T00:00:04Z', targetConfigurationAcknowledged: acknowledged, firmwareUpdateVerified: acknowledged }] } })
+    return route.fulfill({ status: 404 })
+  })
+  await signIn(page); await page.goto(`/ncc-sessions?sessionId=${sessionId}`)
+  const evidence = page.getByRole('region', { name: 'Firmware update observations' })
+  await expect(evidence.getByText('LABNEW A002')).toBeVisible()
+  await expect(evidence.getByText(/configuration verification pending/)).toBeVisible()
+  await expect(evidence.getByText(/Firmware update success/)).toHaveCount(0)
+  acknowledged = true; await page.reload()
+  await expect(evidence.getByText('Firmware update success (host verification)')).toBeVisible()
+  await expect(evidence.getByText('Acknowledged', { exact: true })).toBeVisible()
+  await expect(evidence.getByText(/not a terminal-originated alarm/)).toBeVisible()
+  await expect(evidence.getByRole('link', { name: 'View update job' })).toHaveAttribute('href', '/firmware/jobs/fixture-update-job')
+  expect(consoleErrors).toEqual([])
+})
