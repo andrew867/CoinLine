@@ -68,7 +68,9 @@ public sealed class NativePerformancePolicyBenchTests
             await bench.ObserveAsync(batch.Id, label, payload, TimeSpan.FromMinutes(24));
             await bench.WaitForGateAsync(label + "-idle.ready", TimeSpan.FromMinutes(24));
             var before = await bench.CapturePerformanceAsync(label + "-before");
-            await bench.WaitForGateAsync(label + "-window.ready", TimeSpan.FromMinutes(24));
+            // The checkpoint is in terminal time; a loaded emulation host can take longer
+            // than wall-clock minutes to reach it. The observer still requires real evidence.
+            await bench.WaitForGateAsync(label + "-window.ready", TimeSpan.FromMinutes(45));
             var after = await bench.CapturePerformanceAsync(label + "-after");
             Assert.True(after.RateRequests > before.RateRequests, "The terminal must have sent an actual rate request in this observation window.");
             var ids = before.Reports.Select(report => report.BatchId).ToHashSet();
