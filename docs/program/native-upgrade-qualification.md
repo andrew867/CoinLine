@@ -34,8 +34,23 @@ The test starts the independent actual NCC and code-server listeners and writes 
 | Retained program storage from normal device shutdown | Independently compare the delivered active program with the registered target, including any device-maintained metadata differences |
 | `target-acknowledged.json` | Actual matched target controller report, exact full target configuration receipt and corroborating job and NCC session API evidence |
 | Independent native restart | Boot from the original source seed plus the normally saved delivered storage, not from a replacement target seed; observe normal service |
-| `fresh-contact.json` | New closed matched NCC contact after the independent restart; a new version report on that contact is recorded separately when present |
+| `fresh-contact.json` | New closed matched NCC contact after the independent restart, with the new report recorded separately when present |
 
 After complete target receipt, the Manager remains listening. Shut the native terminal down normally, independently verify the saved active program, and use that saved storage for the restart. Place the private `restart.ready` file in the evidence directory immediately before starting the independent warm run. The host waits for an actual fresh matched NCC contact. Independently observe idle service, receiver lift and return to idle. A host test cannot prove those terminal observations by itself.
 
-Do not declare completion if any required observation is missing, failed or only inferred. An interrupted transfer with a known incomplete packet count may admit an exact reviewed repeat within the original attempt budget; an uncertain or completed transfer must be reconciled instead. Preserve the failed run, job history and private evidence. A generated one-block target, unchanged reported part, or simulated transport does not qualify a two-version update.
+## Continue a retained incomplete trial
+
+An interrupted transfer with a known incomplete packet count may admit an exact reviewed repeat within the original attempt budget; an uncertain or completed transfer must be reconciled instead. Stop the isolated terminal normally and preserve its retained storage. Leave the original dedicated database, artifact storage, approved job and schedule unchanged. Do not supply a target seed or create another approval merely to resume the same attempt.
+
+The separately opt-in `NativeIncomingUpgradeResumeBenchTests` starts the same NCC and code-server ports against that retained database. Set the existing PostgreSQL integration connection variable and these private `COINLINE_NATIVE_UPGRADE_RESUME_*` settings:
+
+| Suffix | Purpose |
+|---|---|
+| `DIR`, `PAYLOAD_ROOT` | New empty evidence directory and the original approved artifact storage root |
+| `JOB` | Existing incomplete, retry-eligible approved job identifier |
+| `NCC_PORT`, `CODE_PORT` | Original isolated loopback listener ports |
+| `TARGET_ROM`, `TARGET_SOFTWARE`, `TARGET_SHA256`, `TARGET_RECORDS` | Independently reviewed target identity, artifact hash and expected complete table count |
+
+Run the integration test filtered to `NativeIncomingUpgradeResumeBenchTests`. Once `ready-resume.json` is written, resume the terminal normally using its saved storage and original source seed. The test waits for actual cumulative transport completion, a new matched target report, exact target configuration acknowledgement and an independent restarted contact reporting the target identity. Inspect `resume-progress.json` for the original bounded attempt count and retained transport evidence. Complete the independent program storage and native service observations as above.
+
+Do not declare completion if any required observation is missing, failed or only inferred. Preserve the failed run, job history and private evidence. A generated one-block target, unchanged reported part, or simulated transport does not qualify a two-version update.

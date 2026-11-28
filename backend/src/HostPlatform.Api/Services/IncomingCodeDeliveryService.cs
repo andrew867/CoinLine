@@ -25,7 +25,7 @@ internal static class IncomingCodeRequest
         request.Length == 69 && request[0] == 0 && request[1] is 1 or 2
             ? Convert.ToHexString(request.Slice(2, 5)) : null;
 
-    public static bool Matches(ReadOnlySpan<byte> request, string terminal, string sourceRom, ReadOnlySpan<byte> code)
+    public static bool MatchesImmutableFields(ReadOnlySpan<byte> request, string terminal, string sourceRom, ReadOnlySpan<byte> code)
     {
         if (TerminalIdentity(request) != terminal || !CodeDownloadWire.IsEnabled(code) ||
             ReadLabel(request.Slice(7, 7)) != sourceRom || ReadLabel(request.Slice(14, 4)) == null)
@@ -33,10 +33,17 @@ internal static class IncomingCodeRequest
         // Compare the two requested revision fields as delivered, not a
         // guessed version alias. The current download application is distinct
         // from the ordinary controller software report.
-        if (!request.Slice(18, 11).SequenceEqual(code.Slice(19, 11)) ||
-            !request.Slice(37, 32).SequenceEqual(code.Slice(36, 32)))
+        if (!request.Slice(18, 11).SequenceEqual(code.Slice(19, 11)))
             return false;
         return CodeDownloadWire.MatchesServerAuthentication(code, request.Slice(29, 6));
+    }
+
+    public static byte[] RequestedBlocks(ReadOnlySpan<byte> request)
+    {
+        var blocks = new List<byte>();
+        for (var number = 0; number < 256; number++)
+            if ((request[37 + (number >> 3)] & (1 << (number & 7))) != 0) blocks.Add((byte)number);
+        return blocks.ToArray();
     }
 
     private static string? ReadLabel(ReadOnlySpan<byte> bytes)
@@ -53,7 +60,8 @@ internal static class IncomingCodeRequest
 public sealed class IncomingCodeDeliveryService(HostPlatformDbContext db, IFirmwareExecutionPolicy policy,
     IOptions<DlTransportEnvironmentOptions> transportOptions, IOptions<PlatformOptions> platform, TimeProvider clock)
 {
-    private sealed record Claim(Guid JobId, int Attempt, int Limit, DlaAuthorizedPayload Grant);
+    private sealed record Claim(Guid JobId, int Attempt, int Limit, DlaAuthorizedPayload Grant,
+        byte[] ApprovedBlocks, byte[] AcknowledgedBefore);
     private static int StepIndex(int attempt) => 100 + (attempt - 1) * 10;
 
     public async Task<DlaAuthorizedSessionResult> ServeAsync(IAsyncDuplexTransport io, DlaAuthorizedSessionOptions options, CancellationToken ct)
@@ -80,7 +88,7 @@ public sealed class IncomingCodeDeliveryService(HostPlatformDbContext db, IFirmw
             return null;
         var terminalIdentity = IncomingCodeRequest.TerminalIdentity(request.Span);
         if (terminalIdentity == null) return null;
-        var resume = request.Span[1] == 2;
+        var requestReason = request.Span[1];
 
         try
         {
@@ -91,11 +99,12 @@ public sealed class IncomingCodeDeliveryService(HostPlatformDbContext db, IFirmw
                     row.ApprovedAtUtc != null && row.IncomingAttemptLimit >= 1 && row.IncomingAttemptLimit <= 10 &&
                     ((row.Status == FirmwareUpdateJobStatus.Completed && row.IncomingAttemptCount == 0 &&
                         !row.Steps.Any(step => step.Name.StartsWith("live_"))) ||
-                     (resume && row.Status == FirmwareUpdateJobStatus.Failed && row.IncomingRetryEligible &&
+                     (row.Status == FirmwareUpdateJobStatus.Failed && row.IncomingRetryEligible &&
                         row.IncomingAttemptCount > 0 && row.IncomingAttemptCount < row.IncomingAttemptLimit)))
                 .Take(2).ToListAsync(ct);
             if (candidates.Count != 1) return null;
             var job = candidates[0];
+            var repeat = job.IncomingAttemptCount > 0;
             if (job.IncomingAttemptCount > 0)
             {
                 var last = StepIndex(job.IncomingAttemptCount);
@@ -135,11 +144,30 @@ public sealed class IncomingCodeDeliveryService(HostPlatformDbContext db, IFirmw
             var start = CodeDownloadWire.StartAt(record);
             var now = clock.GetUtcNow().UtcDateTime;
             if (start == null || now < start || code.Schedule.FirmwareSlotEndAtUtc is { } end && now >= end ||
-                !IncomingCodeRequest.Matches(request.Span, terminalIdentity, plan.SourceControllerRom, record))
+                !IncomingCodeRequest.MatchesImmutableFields(request.Span, terminalIdentity, plan.SourceControllerRom, record))
                 return null;
-            var blocks = CodeDownloadWire.SelectedBlocks(record);
-            if (blocks.Length == 0 || blocks.Any(block => block >= artifact.SizeBytes / CodeDownloadWire.CodeBlockBytes))
+            var approvedBlocks = CodeDownloadWire.SelectedBlocks(record);
+            var blocks = IncomingCodeRequest.RequestedBlocks(request.Span);
+            byte[] acknowledgedBefore = [];
+            if (approvedBlocks.Length == 0 || blocks.Length == 0 || approvedBlocks.Any(block => block >= artifact.SizeBytes / CodeDownloadWire.CodeBlockBytes))
                 return null;
+            if (!repeat)
+            {
+                if (!blocks.SequenceEqual(approvedBlocks)) return null;
+            }
+            else
+            {
+                var previous = ReadAcknowledgedPrefix(job, approvedBlocks);
+                if (previous == null) return null;
+                // A full reason-2 repeat starts the approved stream again.
+                // A reason-1 repeat may request precisely the remaining
+                // suffix after fully acknowledged records, not an arbitrary
+                // subset, a new block, or an unaudited initial replay.
+                if (requestReason == 2 && blocks.SequenceEqual(approvedBlocks)) acknowledgedBefore = [];
+                else if (requestReason == 1 && previous.Length > 0 && previous.Length < approvedBlocks.Length &&
+                    blocks.SequenceEqual(approvedBlocks.Skip(previous.Length))) acknowledgedBefore = previous;
+                else return null;
+            }
             var image = await FirmwareArtifactStorage.ReadVerifiedAsync(platform.Value.PayloadStorage.RootPath,
                 artifact.StorageRef, artifact.SizeBytes, job.ApprovedArtifactSha256Hex, ct);
 
@@ -149,7 +177,7 @@ public sealed class IncomingCodeDeliveryService(HostPlatformDbContext db, IFirmw
                 row.CodeScheduleId == code.Schedule.Id && row.IncomingAttemptCount == job.IncomingAttemptCount &&
                 row.IncomingAttemptLimit == job.IncomingAttemptLimit &&
                 ((row.IncomingAttemptCount == 0 && !row.Steps.Any(step => step.Name.StartsWith("live_"))) ||
-                 (resume && row.IncomingRetryEligible && row.IncomingAttemptCount < row.IncomingAttemptLimit)))
+                 (row.IncomingRetryEligible && row.IncomingAttemptCount < row.IncomingAttemptLimit)))
                 .ExecuteUpdateAsync(setters => setters.SetProperty(row => row.Status, FirmwareUpdateJobStatus.Running)
                     .SetProperty(row => row.IncomingAttemptCount, attempt).SetProperty(row => row.IncomingRetryEligible, false), ct);
             if (claimed != 1) return null;
@@ -157,16 +185,73 @@ public sealed class IncomingCodeDeliveryService(HostPlatformDbContext db, IFirmw
                 Name = "live_code_claim", StepStatus = FirmwareUpdateStepStatus.Succeeded, Succeeded = true,
                 Detail = $"Attempt {attempt}: matched the delivered schedule and verified primary artifact for an independently approved job." });
             ApiAudit.Write(db, null, "firmware.job", "incoming_code_claim", $"FirmwareUpdateJob:{job.Id}",
-                new { job.CodeTransitionId, job.CodeScheduleId, selectedBlockCount = blocks.Length,
-                    attempt, maximumAttempts = job.IncomingAttemptLimit, resume }, job.TerminalId);
+                new { job.CodeTransitionId, job.CodeScheduleId, selectedBlockCount = blocks.Length, approvedBlockCount = approvedBlocks.Length,
+                    priorAcknowledgedBlockCount = acknowledgedBefore.Length, attempt, maximumAttempts = job.IncomingAttemptLimit, repeat, requestReason }, job.TerminalId);
             await db.SaveChangesAsync(ct);
             await transaction.CommitAsync(ct);
-            return new Claim(job.Id, attempt, job.IncomingAttemptLimit, new DlaAuthorizedPayload(image, job.ApprovedArtifactSha256Hex, blocks));
+            return new Claim(job.Id, attempt, job.IncomingAttemptLimit, new DlaAuthorizedPayload(image, job.ApprovedArtifactSha256Hex, blocks),
+                approvedBlocks, acknowledgedBefore);
         }
         catch (InvalidOperationException) { return null; }
         catch (Exception ex) when (ex is DbUpdateConcurrencyException || ex.GetBaseException() is PostgresException
             { SqlState: PostgresErrorCodes.SerializationFailure or PostgresErrorCodes.UniqueViolation }) { return null; }
     }
+
+    private static byte[]? ReadAcknowledgedPrefix(FirmwareUpdateJob job, byte[] approved)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(job.SafetyStateJson);
+            var state = document.RootElement;
+            if (state.ValueKind != JsonValueKind.Object || !ReadBoolean("DefinitivelyIncomplete", true) || !ReadBoolean("TransportCompleted", false) ||
+                !ReadBoolean("ApplicationResponseSeen", false) || !ReadInt("attempt", out var attempt) || attempt != job.IncomingAttemptCount ||
+                !ReadInt("RequestedBlockCount", out var requestedCount) || !ReadInt("ExpectedPackets", out var expected) ||
+                !ReadInt("PacketsAttempted", out var attempted) || attempted < 0 || attempted >= expected)
+                return null;
+
+            byte[] prior = [], requested = approved;
+            var hasBlockEvidence = state.TryGetProperty("RequestedBlocks", out _);
+            if (hasBlockEvidence)
+            {
+                if (!ReadBlocks("PriorAcknowledgedBlocks", out prior) || !ReadBlocks("RequestedBlocks", out requested) ||
+                    !prior.SequenceEqual(approved.Take(prior.Length)) || !requested.SequenceEqual(approved.Skip(prior.Length))) return null;
+            }
+            else if (job.IncomingAttemptCount != 1) return null;
+            if (requested.Length != requestedCount || requested.Length == 0 ||
+                DlaXmodemStreamSender.RequiredPacketCount(requested.Length * (DlaCodeServerSession.DataHeaderSize + DlaCodeServerSession.LogicalBlockSize)) != expected)
+                return null;
+
+            // Older retained initial attempts did not store an ACK counter.
+            // The sender cannot attempt ordinal N until every preceding
+            // ordinal was ACKed, so N-1 is a conservative witnessed prefix.
+            var acknowledged = Math.Max(0, attempted - 1);
+            if (state.TryGetProperty("PacketsAcknowledged", out var count) &&
+                (!count.TryGetInt32(out acknowledged) || acknowledged < Math.Max(0, attempted - 1) || acknowledged > attempted)) return null;
+            var completed = prior.Concat(CompleteBlocks(requested, acknowledged, false)).ToArray();
+            if (!completed.SequenceEqual(approved.Take(completed.Length))) return null;
+            if (hasBlockEvidence && (!ReadBlocks("AcknowledgedBlocks", out var retained) || !retained.SequenceEqual(completed))) return null;
+            return completed;
+
+            bool ReadBoolean(string name, bool expectedValue) => state.TryGetProperty(name, out var value) &&
+                value.ValueKind == (expectedValue ? JsonValueKind.True : JsonValueKind.False);
+            bool ReadInt(string name, out int value) { value = 0; return state.TryGetProperty(name, out var field) && field.TryGetInt32(out value); }
+            bool ReadBlocks(string name, out byte[] value)
+            {
+                value = [];
+                if (!state.TryGetProperty(name, out var field) || field.ValueKind != JsonValueKind.Array || field.GetArrayLength() > 256) return false;
+                var list = new List<byte>();
+                foreach (var item in field.EnumerateArray()) { if (!item.TryGetByte(out var block)) return false; list.Add(block); }
+                value = list.ToArray(); return value.SequenceEqual(value.Distinct().Order());
+            }
+        }
+        catch (JsonException) { return null; }
+        catch (InvalidOperationException) { return null; }
+    }
+
+    private static byte[] CompleteBlocks(IReadOnlyList<byte> requested, int acknowledgedPackets, bool completed) => completed
+        ? requested.ToArray()
+        : requested.Take((int)Math.Min(requested.Count, (long)acknowledgedPackets * 1024 /
+            (DlaCodeServerSession.DataHeaderSize + DlaCodeServerSession.LogicalBlockSize))).ToArray();
 
     private async Task RecordOutcomeAsync(Claim claim, DlaAuthorizedSessionResult result, CancellationToken ct)
     {
@@ -174,27 +259,35 @@ public sealed class IncomingCodeDeliveryService(HostPlatformDbContext db, IFirmw
         db.ChangeTracker.Clear();
         var job = await db.FirmwareUpdateJobs.SingleAsync(row => row.Id == id && row.Status == FirmwareUpdateJobStatus.Running &&
             row.IncomingAttemptCount == claim.Attempt && row.IncomingAttemptLimit == claim.Limit, ct);
-        job.IncomingRetryEligible = result.DefinitivelyIncomplete && claim.Attempt < claim.Limit;
+        var acknowledgedBlocks = claim.AcknowledgedBefore.Concat(CompleteBlocks(claim.Grant.Blocks, result.PacketsAcknowledged, result.TransportCompleted)).ToArray();
+        var complete = result.TransportCompleted && acknowledgedBlocks.SequenceEqual(claim.ApprovedBlocks);
+        job.IncomingRetryEligible = !complete && result.DefinitivelyIncomplete && claim.Attempt < claim.Limit;
         var step = StepIndex(claim.Attempt);
         db.FirmwareUpdateSteps.Add(new FirmwareUpdateStep { FirmwareUpdateJobId = id, StepIndex = step + 1,
-            Name = "live_code_transport", Succeeded = result.TransportCompleted,
-            StepStatus = result.TransportCompleted ? FirmwareUpdateStepStatus.Succeeded : FirmwareUpdateStepStatus.Failed,
-            Detail = $"Attempt {claim.Attempt}: " + (result.TransportCompleted ? "code transport completed." :
-                result.DefinitivelyIncomplete ? $"incomplete delivery; {result.PacketsAttempted} of {result.ExpectedPackets} packets attempted." :
-                "transport outcome requires reconciliation.") });
+            Name = "live_code_transport", Succeeded = complete,
+            StepStatus = complete ? FirmwareUpdateStepStatus.Succeeded : FirmwareUpdateStepStatus.Failed,
+            Detail = $"Attempt {claim.Attempt}: " + (complete ? "approved code transport completed." :
+                result.DefinitivelyIncomplete ? $"incomplete delivery; {result.PacketsAttempted} of {result.ExpectedPackets} packets attempted, {result.PacketsAcknowledged} acknowledged. {result.Detail}" :
+                $"transport outcome requires reconciliation. {result.Detail}") });
         db.FirmwareUpdateSteps.Add(new FirmwareUpdateStep { FirmwareUpdateJobId = id, StepIndex = step + 2,
             Name = "live_code_application_response", Succeeded = result.ApplicationResponseSeen,
             StepStatus = result.ApplicationResponseSeen ? FirmwareUpdateStepStatus.Succeeded : FirmwareUpdateStepStatus.Pending,
             Detail = $"Attempt {claim.Attempt}: " + (result.ApplicationResponseSeen ? "application response observed." : "application response not observed.") });
-        job.Status = result.Success ? FirmwareUpdateJobStatus.Completed : FirmwareUpdateJobStatus.Failed;
-        job.SafetyStateJson = JsonSerializer.Serialize(new { mode = "incoming_code", result.TransportCompleted, result.ApplicationResponseSeen,
+        job.Status = complete && result.Success ? FirmwareUpdateJobStatus.Completed : FirmwareUpdateJobStatus.Failed;
+        job.SafetyStateJson = JsonSerializer.Serialize(new { mode = "incoming_code", TransportCompleted = complete, result.ApplicationResponseSeen,
             result.PacketsSent, result.RequestedBlockCount, deliveredBlockCount = result.DeliveredBlocks.Count,
-            result.ExpectedPackets, result.PacketsAttempted, result.DefinitivelyIncomplete,
+            result.ExpectedPackets, result.PacketsAttempted, result.PacketsAcknowledged, result.LastTransferControl, result.DefinitivelyIncomplete,
+            RequestedBlocks = claim.Grant.Blocks.Select(block => (int)block).ToArray(),
+            PriorAcknowledgedBlocks = claim.AcknowledgedBefore.Select(block => (int)block).ToArray(),
+            AcknowledgedBlocks = acknowledgedBlocks.Select(block => (int)block).ToArray(), approvedBlockCount = claim.ApprovedBlocks.Length,
+            outcomeDetail = result.Detail,
             attempt = claim.Attempt, maximumAttempts = claim.Limit, retryEligible = job.IncomingRetryEligible,
             targetVersionVerified = false, serviceVerified = false });
         ApiAudit.Write(db, null, "firmware.job", "incoming_code_outcome", $"FirmwareUpdateJob:{id}",
-            new { result.TransportCompleted, result.ApplicationResponseSeen, result.PacketsSent, result.RequestedBlockCount,
-                result.ExpectedPackets, result.PacketsAttempted, result.DefinitivelyIncomplete,
+            new { TransportCompleted = complete, result.ApplicationResponseSeen, result.PacketsSent, result.RequestedBlockCount,
+                result.ExpectedPackets, result.PacketsAttempted, result.PacketsAcknowledged, result.LastTransferControl, result.DefinitivelyIncomplete,
+                approvedBlockCount = claim.ApprovedBlocks.Length, acknowledgedBlockCount = acknowledgedBlocks.Length,
+                outcomeDetail = result.Detail,
                 attempt = claim.Attempt, retryEligible = job.IncomingRetryEligible }, job.TerminalId);
         await db.SaveChangesAsync(ct);
     }

@@ -280,10 +280,13 @@ public static class DlaXmodemStreamSender
         var handshakeRetries = 0;
         while (true)
         {
-            var control = await ReadByteWithTimeoutAsync(io, ackTimeoutMs, cancellationToken).ConfigureAwait(false);
-            if (control == XmodemConstants.CrcRequest)
+            var received = await ReadByteWithTimeoutAsync(io, ackTimeoutMs, cancellationToken).ConfigureAwait(false);
+            RecordControl("handshake_control", null, null, received);
+            if (received.TerminalFailure)
+                return new DlaXmodemSendResult(false, false, $"{received.Description} during the receiver handshake.", 0, applicationData.Length);
+            if (received.Control == XmodemConstants.CrcRequest)
                 break;
-            if (control == XmodemConstants.Can)
+            if (received.Control == XmodemConstants.Can)
                 return new DlaXmodemSendResult(false, false, "Receiver cancelled during handshake.", 0,
                     applicationData.Length);
             if (++handshakeRetries > maxRetries)
@@ -314,7 +317,11 @@ public static class DlaXmodemStreamSender
                 // A failed write can have delivered bytes. Record the ordinal
                 // before starting it, including when the write itself fails.
                 onPacketAttempt?.Invoke(packet + 1);
-                await io.WriteAsync(frame, cancellationToken).ConfigureAwait(false);
+                try { await io.WriteAsync(frame, cancellationToken).ConfigureAwait(false); }
+                catch (IOException)
+                {
+                    return new DlaXmodemSendResult(false, false, $"Transport write failed while attempting packet {packet + 1}.", packet, applicationData.Length);
+                }
                 onEvent?.Invoke(new DlaWireEvent(DateTimeOffset.UtcNow, "out", "packet", packet + 1,
                     sequence, payloadSize, retries == 0 ? "sent" : "resent"));
 
@@ -326,14 +333,17 @@ public static class DlaXmodemStreamSender
 
                 var response = await ReadByteWithTimeoutAsync(io, ackTimeoutMs, cancellationToken)
                     .ConfigureAwait(false);
-                if (response == XmodemConstants.Ack)
+                RecordControl("packet_control", packet + 1, sequence, response);
+                if (response.TerminalFailure)
+                    return new DlaXmodemSendResult(false, false, $"{response.Description} while waiting for packet {packet + 1} acknowledgement.", packet, applicationData.Length);
+                if (response.Control == XmodemConstants.Ack)
                     break;
-                if (response == XmodemConstants.Can)
+                if (response.Control == XmodemConstants.Can)
                     return new DlaXmodemSendResult(false, false, "Receiver cancelled the data stream.", packet,
                         applicationData.Length);
                 if (++retries > maxRetries)
                     return new DlaXmodemSendResult(false, false,
-                        $"Packet {packet + 1} was not acknowledged.", packet, applicationData.Length);
+                        $"Packet {packet + 1} was not acknowledged; final control: {response.Kind}.", packet, applicationData.Length);
             }
 
             packet++;
@@ -343,20 +353,26 @@ public static class DlaXmodemStreamSender
 
         for (var attempt = 0; attempt <= maxRetries; attempt++)
         {
-            await io.WriteAsync(new[] { XmodemConstants.Eot }, cancellationToken).ConfigureAwait(false);
+            try { await io.WriteAsync(new[] { XmodemConstants.Eot }, cancellationToken).ConfigureAwait(false); }
+            catch (IOException) { return new DlaXmodemSendResult(false, false, "Transport write failed while sending end of transfer.", packet, applicationData.Length); }
             onEvent?.Invoke(new DlaWireEvent(DateTimeOffset.UtcNow, "out", "eot", null, null, 1, "sent"));
             var response = await ReadByteWithTimeoutAsync(io, ackTimeoutMs, cancellationToken)
                 .ConfigureAwait(false);
-            if (response == XmodemConstants.Ack)
+            RecordControl("eot_control", null, null, response);
+            if (response.TerminalFailure)
+                return new DlaXmodemSendResult(false, false, $"{response.Description} while waiting for end-of-transfer acknowledgement.", packet, applicationData.Length);
+            if (response.Control == XmodemConstants.Ack)
                 return new DlaXmodemSendResult(true, false, "Transfer completed.", packet,
                     applicationData.Length);
-            if (response == XmodemConstants.Can)
+            if (response.Control == XmodemConstants.Can)
                 return new DlaXmodemSendResult(false, false, "Receiver cancelled at end of transfer.", packet,
                     applicationData.Length);
         }
 
-        return new DlaXmodemSendResult(false, false, "End of transfer was not acknowledged.", packet,
-            applicationData.Length);
+        return new DlaXmodemSendResult(false, false, "End of transfer was not acknowledged.", packet, applicationData.Length);
+
+        void RecordControl(string kind, int? ordinal, int? seq, ControlRead result) =>
+            onEvent?.Invoke(new DlaWireEvent(DateTimeOffset.UtcNow, "in", kind, ordinal, seq, result.Control.HasValue ? 1 : 0, result.Kind));
     }
 
     private static byte[] BuildFrame(byte sequence, ReadOnlySpan<byte> payload, byte lead)
@@ -371,7 +387,9 @@ public static class DlaXmodemStreamSender
         return frame;
     }
 
-    private static async ValueTask<byte?> ReadByteWithTimeoutAsync(
+    private readonly record struct ControlRead(byte? Control, string Kind, bool TerminalFailure = false, string Description = "");
+
+    private static async ValueTask<ControlRead> ReadByteWithTimeoutAsync(
         IAsyncDuplexTransport io,
         int timeoutMs,
         CancellationToken cancellationToken)
@@ -382,12 +400,18 @@ public static class DlaXmodemStreamSender
         try
         {
             var read = await io.ReadAsync(one, timeout.Token).ConfigureAwait(false);
-            return read == 0 ? null : one[0];
+            if (read == 0) return new(null, "peer_closed", true, "Receiver closed transport");
+            return new(one[0], one[0] switch
+            {
+                XmodemConstants.Ack => "ack", XmodemConstants.Nak => "nak", XmodemConstants.Can => "can",
+                XmodemConstants.CrcRequest => "crc_request", _ => "unexpected_control"
+            });
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
-            return null;
+            return new(null, "timeout");
         }
+        catch (IOException) { return new(null, "read_failed", true, "Transport read failed"); }
     }
 }
 
