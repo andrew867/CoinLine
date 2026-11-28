@@ -117,6 +117,34 @@ it('uses the latest delivery result after a successful repeated callback', async
   expect(screen.queryByText(/Waiting for terminal retry/)).not.toBeInTheDocument()
 })
 
+it('shows a claimed incoming attempt without presenting it as a recorded outcome', async () => {
+  vi.mocked(apiGet).mockResolvedValueOnce({ ...base, status: 3, codeTransitionId: 'transition-fixture', codeScheduleId: 'schedule-fixture',
+    incomingAttemptLimit: 3, incomingAttemptCount: 1, steps: [{ ...liveStep, name: 'live_code_claim' }] })
+  open()
+  expect(await screen.findByText('Attempt 1 claimed.')).toBeVisible()
+  expect(screen.getAllByText('Current result pending')).toHaveLength(2)
+  expect(screen.queryByText(/Last recorded attempt|Previous attempt/)).not.toBeInTheDocument()
+  expect(screen.queryByText(/Firmware update success/)).not.toBeInTheDocument()
+})
+
+it('labels retained older diagnostics separately during a claimed repeat', async () => {
+  vi.mocked(apiGet).mockResolvedValueOnce({ ...base, status: 3, codeTransitionId: 'transition-fixture', codeScheduleId: 'schedule-fixture',
+    incomingAttemptLimit: 3, incomingAttemptCount: 2, steps: [
+      { ...liveStep, name: 'live_code_transport', stepIndex: 101, succeeded: false },
+      { ...liveStep, id: 'claim2', name: 'live_code_claim', stepIndex: 110 }
+    ], safetyStateJson: JSON.stringify({ mode: 'incoming_code', attempt: 1, PacketsAttempted: 6, ExpectedPackets: 13,
+      PacketsAcknowledged: 5, AcknowledgedBlocks: [0], approvedBlockCount: 3 }) })
+  open()
+  expect(await screen.findByText('Attempt 2 claimed.')).toBeVisible()
+  expect(screen.getAllByText('Current result pending')).toHaveLength(2)
+  expect(screen.getByRole('heading', { name: 'Previous attempt 1' })).toBeVisible()
+  expect(screen.getByText('6 of 13')).toBeVisible()
+  expect(screen.getByText('5', { exact: true })).toBeVisible()
+  expect(screen.getByText('1 of 3')).toBeVisible()
+  expect(screen.queryByText('Did not complete', { exact: true })).not.toBeInTheDocument()
+  expect(screen.queryByText(/Firmware update success/)).not.toBeInTheDocument()
+})
+
 it('reports completed incoming transport separately from an unobserved response and terminal service', async () => {
   vi.mocked(apiGet).mockResolvedValueOnce({ ...base, codeTransitionId: 'transition-fixture', codeScheduleId: 'schedule-fixture',
     incomingCodeServerListening: true, steps: [

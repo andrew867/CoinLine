@@ -14,6 +14,8 @@ A result separately records completed transport and an observed application resp
 
 The retained transport outcome distinguishes attempted and acknowledged data packets from the expected count. The last classified receiver control and safe outcome detail distinguish NAK, acknowledgement deadline, peer EOF and transport I/O failure. A closed transport is not retried as an ordinary missing ACK. For a remaining-block repeat, cumulative delivery covers only complete records whose data packets were acknowledged. A partially delivered record remains in the requested suffix. A retained initial result from an older Manager can establish a conservative prefix from the acknowledged progression of attempted packet ordinals; uncertain claims cannot. No protected request bytes or code payloads are included in these diagnostics.
 
+On the job detail page, a new claimed attempt has a pending result. The previous recorded packet and cumulative block counts remain visible under their own attempt number; they are not a live progress counter or proof that the new attempt has failed or completed. Technical evidence can be expanded for review.
+
 The PostgreSQL and loopback TCP regression uses generated payloads and separate fixture contacts. It exercises the normal MT94 receipt, premature and mismatched callbacks, concurrent claims, exact selected-block delivery, application response, later target-version report and target configuration receipt. This is not a physical device qualification.
 
 For the independent terminal-executed acceptance procedure and required evidence, see [native two-version update acceptance](native-upgrade-qualification.md).

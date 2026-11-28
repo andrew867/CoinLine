@@ -57,6 +57,17 @@ type CodeTransition = {
   targetControllerSoftware: string
 }
 
+function readIncomingAttempt(safetyStateJson: string) {
+  try {
+    const state = JSON.parse(safetyStateJson)
+    if (!state || state.mode !== 'incoming_code') return null
+    const count = (value: unknown) => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null
+    const acknowledged = Array.isArray(state.AcknowledgedBlocks) ? state.AcknowledgedBlocks.length : null
+    return { attempt: count(state.attempt), attempted: count(state.PacketsAttempted), acknowledged: count(state.PacketsAcknowledged),
+      expected: count(state.ExpectedPackets), approvedBlocks: count(state.approvedBlockCount), acknowledgedBlocks: acknowledged }
+  } catch { return null }
+}
+
 export function FirmwareJobDetail() {
   const { id } = useParams<{ id: string }>()
   const [job, setJob] = useState<Job | null>(null)
@@ -77,6 +88,8 @@ export function FirmwareJobDetail() {
   const latestStep = (name: string) => job?.steps.filter(step => step.name === name).sort((a, b) => b.stepIndex - a.stepIndex)[0]
   const codeTransport = latestStep('live_code_transport')
   const codeResponse = latestStep('live_code_application_response')
+  const claimedIncoming = !!job?.codeTransitionId && job.status === 3
+  const recordedAttempt = job?.codeTransitionId ? readIncomingAttempt(job.safetyStateJson) : null
   const canSimulate = !!job && job.simulationMode && [0, 1, 2].includes(job.status)
   const canChooseSchedule = !!job && !job.simulationMode && [2, 4].includes(job.status) && !job.approvedAtUtc
   const canApprove = !!job && !job.approvedAtUtc &&
@@ -216,17 +229,26 @@ export function FirmwareJobDetail() {
           ? ' Waiting for terminal retry.'
           : ' Incoming code server is not listening. Retry approval is retained.')}
       </p>}
-      {job.codeTransitionId && codeTransport && <section aria-label="Code delivery progress">
+      {job.codeTransitionId && (codeTransport || claimedIncoming) && <section aria-label="Code delivery progress">
         <h2 style={{ fontSize: 17 }}>Code delivery progress</h2>
+        {claimedIncoming && <p role="status"><strong>Attempt {job.incomingAttemptCount ?? 'unknown'} claimed.</strong> No result has been recorded for this attempt yet. Do not treat an earlier result as current progress.</p>}
         <dl>
-          <dt>Transport</dt><dd>{codeTransport.succeeded ? 'Completed' : 'Did not complete'}</dd>
-          <dt>Application response</dt><dd>{codeResponse?.succeeded ? 'Observed' : 'Not observed'}</dd>
+          <dt>Transport</dt><dd>{claimedIncoming ? 'Current result pending' : codeTransport?.succeeded ? 'Completed' : 'Did not complete'}</dd>
+          <dt>Application response</dt><dd>{claimedIncoming ? 'Current result pending' : codeResponse?.succeeded ? 'Observed' : 'Not observed'}</dd>
           <dt>Target version reported over NCC</dt><dd>{job.targetVersionObservation
             ? <><strong>{job.targetVersionObservation.partNumber} {job.targetVersionObservation.software}</strong>{' '}<Link to={`/ncc-sessions?sessionId=${encodeURIComponent(job.targetVersionObservation.nccSessionId)}`}>View version report</Link></>
             : 'Not verified'}</dd>
           <dt>Target configuration</dt><dd>{job.targetConfigurationAcknowledged ? 'Acknowledged' : 'Not verified'}</dd>
           <dt>Service and persistent restart</dt><dd>Separate terminal evidence required. <Link to={`/terminals/${job.terminalId}`}>Review the terminal configuration transition</Link>.</dd>
         </dl>
+        {recordedAttempt && <div aria-label="Retained attempt evidence">
+          <h3 style={{ fontSize: 15 }}>{claimedIncoming ? 'Previous attempt' : 'Last recorded attempt'}{recordedAttempt.attempt != null && ` ${recordedAttempt.attempt}`}</h3>
+          <dl>
+            {recordedAttempt.expected != null && recordedAttempt.attempted != null && <><dt>Data packets attempted</dt><dd>{recordedAttempt.attempted} of {recordedAttempt.expected}</dd></>}
+            <dt>Data packets acknowledged</dt><dd>{recordedAttempt.acknowledged ?? 'Not captured by this result'}</dd>
+            {recordedAttempt.approvedBlocks != null && recordedAttempt.acknowledgedBlocks != null && <><dt>Cumulative complete records acknowledged</dt><dd>{recordedAttempt.acknowledgedBlocks} of {recordedAttempt.approvedBlocks}</dd></>}
+          </dl>
+        </div>}
         {job.firmwareUpdateVerified && <p role="status"><strong>Firmware update success (host verification)</strong>: completed transfer, matched target-version report and acknowledged target configuration. This does not certify persistent restart or terminal service.</p>}
       </section>}
 
@@ -270,9 +292,9 @@ export function FirmwareJobDetail() {
             ))}
         </ol>
       )}
-      {job.safetyStateJson && (
+      {job.safetyStateJson && <details><summary>Retained technical evidence</summary>
         <pre style={{ fontSize: 11, background: '#f6f6f6', padding: 8, overflow: 'auto' }}>{job.safetyStateJson}</pre>
-      )}
+      </details>}
 
       <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', marginTop: 16 }}>
         {job.simulationMode && <button type="button" disabled={busy || !canSimulate} onClick={() => void runSimulate()}>

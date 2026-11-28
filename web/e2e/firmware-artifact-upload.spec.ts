@@ -9,7 +9,7 @@ test('uploads a matching artifact and approves the exact scheduled job without t
   const bytes = Buffer.from(Array.from({ length: 4096 }, (_, index) => index % 251)), digest = createHash('sha256').update(bytes).digest('hex')
   const endpoint = `/api/firmware/packages/${packageId}`
   const jobEndpoint = '/api/firmware/jobs/fixture-job'
-  let uploaded = false, prepared = false, simulated = false, approved = false, liveRequests = 0
+  let uploaded = false, prepared = false, simulated = false, approved = false, retryClaimed = false, liveRequests = 0
   const pkg = { id: packageId, name: 'Fixture package', versionLabel: 'A001', artifactChecksumHex: digest, artifactSizeBytes: bytes.length,
     metadataJson: '{}', hardwareValidationNotice: 'Fixture policy', targets: [], rules: [] }
   await page.route('**/*', async route => {
@@ -40,11 +40,16 @@ test('uploads a matching artifact and approves the exact scheduled job without t
     }
     if (url.pathname === jobEndpoint && request.method() === 'GET') return route.fulfill({ json: {
       id: 'fixture-job', terminalId: phoneId, firmwarePackageId: packageId, firmwareArtifactId: artifactId,
-      status: approved ? 4 : 2, simulationMode: false, liveExecutionConfigured: false, incomingCodeServerListening: true, safetyStateJson: '{}',
+      status: retryClaimed ? 3 : approved ? 4 : 2, simulationMode: false, liveExecutionConfigured: false, incomingCodeServerListening: true,
+      safetyStateJson: retryClaimed ? JSON.stringify({ mode: 'incoming_code', attempt: 1, PacketsAttempted: 6, ExpectedPackets: 13,
+        PacketsAcknowledged: 5, AcknowledgedBlocks: [0], approvedBlockCount: 3 }) : '{}',
       approvedAtUtc: approved ? '2026-01-01T00:00:00Z' : null, approvedByOperatorId: approved ? 'fixture' : '',
       codeTransitionId: approved ? 'fixture-transition' : null, codeScheduleId: approved ? 'fixture-schedule' : null,
-      incomingAttemptLimit: approved ? 2 : 1, incomingAttemptCount: 0, incomingRetryEligible: false,
-      cancelReason: '', createdAtUtc: '2026-01-01T00:00:00Z', steps: [], safetyChecks: [], rollBackPlan: null,
+      incomingAttemptLimit: approved ? 2 : 1, incomingAttemptCount: retryClaimed ? 2 : 0, incomingRetryEligible: false,
+      cancelReason: '', createdAtUtc: '2026-01-01T00:00:00Z', steps: retryClaimed ? [
+        { id: 'prior-transport', stepIndex: 101, name: 'live_code_transport', stepStatus: 3, succeeded: false, detail: 'Fixture incomplete result' },
+        { id: 'current-claim', stepIndex: 110, name: 'live_code_claim', stepStatus: 2, succeeded: true, detail: 'Fixture claim' }
+      ] : [], safetyChecks: [], rollBackPlan: null,
       hardwareValidationNotice: 'Fixture policy' } })
     if (url.pathname === `${jobEndpoint}/simulate`) {
       expect(request.method()).toBe('POST'); simulated = true
@@ -84,6 +89,14 @@ test('uploads a matching artifact and approves the exact scheduled job without t
   await expect(page.getByText(/Waiting for the scheduled terminal callback/)).toBeVisible()
   await expect(page.getByText(/Attempts: 0\/2/)).toBeVisible()
   await expect(page.getByRole('button', { name: /Execute live/ })).toHaveCount(0)
+  retryClaimed = true; await page.reload()
+  const progress = page.getByRole('region', { name: 'Code delivery progress' })
+  await expect(progress.getByText('Attempt 2 claimed.')).toBeVisible()
+  await expect(progress.getByText('Current result pending')).toHaveCount(2)
+  await expect(progress.getByRole('heading', { name: 'Previous attempt 1' })).toBeVisible()
+  await expect(progress.getByText('6 of 13')).toBeVisible()
+  await expect(progress.getByText('1 of 3')).toBeVisible()
+  await expect(progress.getByText('Did not complete', { exact: true })).toHaveCount(0)
   expect(simulated).toBe(false); expect(approved).toBe(true); expect(liveRequests).toBe(0)
 })
 
