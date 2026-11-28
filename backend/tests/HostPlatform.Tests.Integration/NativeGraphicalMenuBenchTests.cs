@@ -50,7 +50,7 @@ public sealed class NativeGraphicalMenuBenchTests
         await bench.ObserveGraphicalUsageAsync();
     }
 
-    private static IReadOnlyDictionary<int, byte[]> BuildRecords()
+    internal static IReadOnlyDictionary<int, byte[]> BuildRecords()
     {
         var records = GraphicalStarterWire.Create(enableSampleMenu: true)
             .ToDictionary(row => row.Key, row => row.Value.ToArray());
