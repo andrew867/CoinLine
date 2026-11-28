@@ -51,8 +51,12 @@ public sealed class PostgresFirmwareConfigurationTransitionTests
     public Task Incoming_code_server_resumes_exact_incomplete_transfer_within_approved_limit() =>
         Workflow(false, bindJob: true, serveJob: true, resumeAfterInterruption: true);
 
+    [PostgresIntegrationFact]
+    public Task Exhausted_incomplete_delivery_can_abandon_the_plan_only_after_exact_disabled_receipt_and_fresh_source_report() =>
+        Workflow(false, bindJob: true, serveJob: true, resumeAfterInterruption: true, abandonAfterInterruption: true);
+
     private static async Task Workflow(bool automatic, bool targetInstallContact = true, bool recover = false, bool bindJob = false,
-        bool serveJob = false, bool cancelBeforeTransfer = false, bool resumeAfterInterruption = false)
+        bool serveJob = false, bool cancelBeforeTransfer = false, bool resumeAfterInterruption = false, bool abandonAfterInterruption = false)
     {
         var probe = new TcpListener(IPAddress.Loopback, 0); probe.Start();
         var port = ((IPEndPoint)probe.LocalEndpoint).Port;
@@ -222,7 +226,7 @@ public sealed class PostgresFirmwareConfigurationTransitionTests
             Assert.False(detail.GetProperty("simulationMode").GetBoolean());
             Assert.Contains(detail.GetProperty("steps").EnumerateArray(), step => step.GetProperty("name").GetString() == "incoming_preflight");
             Assert.DoesNotContain(detail.GetProperty("steps").EnumerateArray(), step => step.GetProperty("name").GetString() == "dla_xmodem_transport");
-            Assert.Equal(serveJob ? 2 : 1, detail.GetProperty("incomingAttemptLimit").GetInt32());
+            Assert.Equal(serveJob && !abandonAfterInterruption ? 2 : 1, detail.GetProperty("incomingAttemptLimit").GetInt32());
             Assert.Equal(0, detail.GetProperty("incomingAttemptCount").GetInt32());
             using (var outbound = await client.PostAsync(winner + "/execute-live", null))
             {
@@ -266,6 +270,18 @@ public sealed class PostgresFirmwareConfigurationTransitionTests
                     Assert.DoesNotContain(retained.GetProperty("steps").EnumerateArray(), step => step.GetProperty("name").GetString()!.StartsWith("live_"));
                     Assert.NotEqual(JsonValueKind.Null, retained.GetProperty("approvedAtUtc").ValueKind);
                     await AssertSourceUnchanged();
+                    clock.Advance(TimeSpan.FromSeconds(1)); await Report("LABOLD", "A001");
+                    using (var stillApproved = await client.PostAsJsonAsync($"{endpoint}/{planId}/cancel", new { confirm = true, revision }))
+                        Assert.Equal(HttpStatusCode.Conflict, stillApproved.StatusCode);
+                    using (var cancelApproval = await client.PostAsJsonAsync(winner + "/cancel", new { confirm = true, reason = "Fixture abandoned schedule" }))
+                        cancelApproval.EnsureSuccessStatusCode();
+                    clock.Advance(TimeSpan.FromSeconds(1)); await Report("LABOLD", "A001");
+                    using (var abandoned = await client.PostAsJsonAsync($"{endpoint}/{planId}/cancel", new { confirm = true, revision }))
+                    {
+                        Assert.True(abandoned.IsSuccessStatusCode, await abandoned.Content.ReadAsStringAsync());
+                        Assert.Equal("cancelled", (await abandoned.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("state").GetString());
+                    }
+                    await AssertSourceUnchanged();
                     CryptographicOperations.ZeroMemory(incoming);
                     File.Delete(file); Directory.Delete(Path.GetDirectoryName(file)!); storage.Delete();
                     return;
@@ -305,11 +321,36 @@ public sealed class PostgresFirmwareConfigurationTransitionTests
                     var partial = await WaitForOutcome(101);
                     Assert.Equal((int)FirmwareUpdateJobStatus.Failed, partial.GetProperty("status").GetInt32());
                     Assert.Equal(1, partial.GetProperty("incomingAttemptCount").GetInt32());
-                    Assert.True(partial.GetProperty("incomingRetryEligible").GetBoolean());
+                    Assert.Equal(!abandonAfterInterruption, partial.GetProperty("incomingRetryEligible").GetBoolean());
                     using var partialState = JsonDocument.Parse(partial.GetProperty("safetyStateJson").GetString()!);
                     Assert.True(partialState.RootElement.GetProperty("DefinitivelyIncomplete").GetBoolean());
                     Assert.Equal(5, partialState.RootElement.GetProperty("ExpectedPackets").GetInt32());
                     Assert.Equal(2, partialState.RootElement.GetProperty("PacketsAttempted").GetInt32());
+                    if (abandonAfterInterruption)
+                    {
+                        await RejectIncoming(resume);
+                        clock.Advance(TimeSpan.FromSeconds(1)); await Report("LABOLD", "A001");
+                        using (var withoutClear = await client.PostAsJsonAsync($"{endpoint}/{planId}/cancel", new { confirm = true, revision }))
+                            Assert.Equal(HttpStatusCode.Conflict, withoutClear.StatusCode);
+                        clock.Advance(TimeSpan.FromSeconds(1));
+                        using (var clear = await client.PostAsync($"/api/tables/sets/{codeSet.Id}/schedules/{scheduleId}/clear-firmware", null))
+                            clear.EnsureSuccessStatusCode();
+                        await ExchangeDownload([8], [CodeDownloadWire.Disable(code)]);
+                        using (var oldReport = await client.PostAsJsonAsync($"{endpoint}/{planId}/cancel", new { confirm = true, revision }))
+                            Assert.Equal(HttpStatusCode.Conflict, oldReport.StatusCode);
+                        clock.Advance(TimeSpan.FromSeconds(1)); await Report("LABOLD", "A001");
+                        using var abandoned = await client.PostAsJsonAsync($"{endpoint}/{planId}/cancel", new { confirm = true, revision });
+                        Assert.True(abandoned.IsSuccessStatusCode, await abandoned.Content.ReadAsStringAsync());
+                        Assert.Equal("cancelled", (await abandoned.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("state").GetString());
+                        await AssertSourceUnchanged(); await RejectIncoming(resume);
+                        var retained = await client.GetFromJsonAsync<JsonElement>(winner);
+                        Assert.Equal((int)FirmwareUpdateJobStatus.Failed, retained.GetProperty("status").GetInt32());
+                        Assert.Equal(1, retained.GetProperty("incomingAttemptCount").GetInt32());
+                        Assert.False(retained.GetProperty("firmwareUpdateVerified").GetBoolean());
+                        CryptographicOperations.ZeroMemory(incoming); CryptographicOperations.ZeroMemory(resume);
+                        File.Delete(file); Directory.Delete(Path.GetDirectoryName(file)!); storage.Delete();
+                        return;
+                    }
                     await RejectIncoming(incoming);
                     var mismatch = resume.ToArray(); mismatch[37] ^= 0x02; await RejectIncoming(mismatch);
                     await File.WriteAllBytesAsync(file, new byte[image.Length]);
@@ -392,7 +433,7 @@ public sealed class PostgresFirmwareConfigurationTransitionTests
                 Assert.Equal(HttpStatusCode.BadRequest, missingTransition.StatusCode);
                 return path;
             }
-            Task<HttpResponseMessage> Approve(string path) => client.PostAsJsonAsync(path + "/approve", new { rollbackNotes = notes, codeTransitionId = planId, maximumIncomingAttempts = serveJob ? 2 : 1 });
+            Task<HttpResponseMessage> Approve(string path) => client.PostAsJsonAsync(path + "/approve", new { rollbackNotes = notes, codeTransitionId = planId, maximumIncomingAttempts = serveJob && !abandonAfterInterruption ? 2 : 1 });
 
             async Task<JsonElement> WaitForOutcome(int transportStep)
             {

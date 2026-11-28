@@ -166,23 +166,97 @@ internal static class FirmwareConfigurationTransitionService
 
     internal static async Task<DownloadBatch> VerifyScheduleReceipt(HostPlatformDbContext db, FirmwareConfigurationTransition plan,
         Configuration config, CodeSchedule code, CancellationToken ct)
+        => await VerifyCodeRecordReceipt(db, plan.TerminalId, config.Phone.TerminalIdHex, code.Schedule, code.Record, ct);
+
+    private static async Task<DownloadBatch> VerifyCodeRecordReceipt(HostPlatformDbContext db, Guid terminalId, string wireId,
+        ScheduledTableDownload schedule, TableVersion record, CancellationToken ct)
     {
-        var schedule = code.Schedule; var batch = schedule.LastBatch;
+        var batch = schedule.LastBatch;
         // The schedule's active session pointer is cleared on completion; the
         // completed batch retains the durable NCC session and exact schedule ID.
         if (schedule.CompletedAtUtc == null || batch == null || batch.NccSessionId == null ||
-            batch.ScheduleId != schedule.Id || batch.TerminalId != plan.TerminalId || batch.TableSetId != schedule.TableSetId ||
+            batch.ScheduleId != schedule.Id || batch.TerminalId != terminalId || batch.TableSetId != schedule.TableSetId ||
             batch.Status != DownloadBatchStatus.Completed || batch.CompletedAtUtc != schedule.CompletedAtUtc ||
-            batch.Items.Count != 1 || batch.Items.Single().TableVersionId != code.Record.Id || !batch.Items.Single().Succeeded ||
+            batch.Items.Count != 1 || batch.Items.Single().TableVersionId != record.Id || !batch.Items.Single().Succeeded ||
             batch.Items.Single().ItemStatus != DownloadBatchItemStatus.Succeeded)
             throw new InvalidOperationException("Wait for the scheduled MT94 application's acknowledgement on a matched NCC connection.");
-        if (!await db.NccSessions.AnyAsync(row => row.Id == batch.NccSessionId && row.TerminalId == plan.TerminalId && row.Status == NccSessionStatus.Closed, ct))
+        if (!await db.NccSessions.AnyAsync(row => row.Id == batch.NccSessionId && row.TerminalId == terminalId && row.Status == NccSessionStatus.Closed, ct))
             throw new InvalidOperationException("The code schedule's matched NCC connection has not closed.");
         var frames = await db.NccSessionFrames.AsNoTracking().Where(row => row.NccSessionId == batch.NccSessionId && !row.SentByHost && row.TerminalMatched &&
-            row.TerminalIdHex == config.Phone.TerminalIdHex).Select(row => row.RawBytes).ToListAsync(ct);
+            row.TerminalIdHex == wireId).Select(row => row.RawBytes).ToListAsync(ct);
         if (!frames.Any(raw => NccFrameCodec.TryDecode(raw, NccParseMode.Strict) is { Success: true, Packet.Data: [14, 94] }))
             throw new InvalidOperationException("The scheduled download has no retained terminal MT14/94 observation.");
         return batch;
+    }
+
+    // A delivered, abandoned schedule cannot simply be forgotten. Release an
+    // unactivated plan only after the old approval cannot deliver again, a
+    // byte-exact disabled copy was acknowledged and the phone has actually
+    // reported the retained source identity after the known incomplete attempt.
+    internal static async Task<(Guid CancellationScheduleId, Guid SourceObservationId)> VerifyAbandonedDelivery(
+        HostPlatformDbContext db, TableDistributionService tables, FirmwareConfigurationTransition plan, CancellationToken ct)
+    {
+        await EnsureIdle(db, plan.TerminalId, plan.CodeScheduleId, ct);
+        var phone = await db.Terminals.AsNoTracking().SingleAsync(row => row.Id == plan.TerminalId, ct);
+        if (phone.FirmwareVersionId != plan.SourceFirmwareVersionId || !await db.TerminalTableAssignments.AnyAsync(row =>
+            row.Id == plan.SourceAssignmentId && row.TerminalId == plan.TerminalId && row.TableSetId == plan.SourceTableSetId, ct))
+            throw new InvalidOperationException("Reconcile the source registry and assignment before abandoning the delivered schedule.");
+        var original = await ReadSchedule(db, plan.TerminalId, plan.CodeScheduleId, ct);
+        if (original.Record.Id != plan.CodeRecordVersionId || TableDistributionService.ComputePayloadSha256Hex(original.Record) != plan.CodeRecordSha256Hex)
+            throw new InvalidOperationException("The original reviewed code record changed.");
+        var originalBatch = await VerifyCodeRecordReceipt(db, phone.Id, phone.TerminalIdHex, original.Schedule, original.Record, ct);
+        var latest = await LatestDeliveredCodeSchedule(db, phone.Id).Include(row => row.LastBatch).ThenInclude(row => row!.Items).FirstOrDefaultAsync(ct);
+        if (latest == null || latest.Id == original.Schedule.Id || latest.CompletedAtUtc <= original.Schedule.CompletedAtUtc)
+            throw new InvalidOperationException("Wait for a later acknowledged disabled MT94 cancellation.");
+        var disabled = await tables.FindCodeOnlyVersionAsync(latest.TableSetId, ct);
+        if (disabled == null || !disabled.ValidationPassed || !CodeDownloadWire.Disable(TableDistributionService.GetEffectivePayload(original.Record))
+                .SequenceEqual(TableDistributionService.GetEffectivePayload(disabled)))
+            throw new InvalidOperationException("The latest delivered code record is not the exact disabled copy of this reviewed schedule.");
+        var cancelledBatch = await VerifyCodeRecordReceipt(db, phone.Id, phone.TerminalIdHex, latest, disabled, ct);
+        var job = await db.FirmwareUpdateJobs.AsNoTracking().Include(row => row.Steps).SingleOrDefaultAsync(row => row.CodeTransitionId == plan.Id &&
+            row.CodeScheduleId == plan.CodeScheduleId && row.TerminalId == phone.Id && !row.SimulationMode, ct);
+        if (job == null || job.IncomingRetryEligible || job.Status is not (FirmwareUpdateJobStatus.Cancelled or FirmwareUpdateJobStatus.Failed))
+            throw new InvalidOperationException("Cancel any remaining delivery approval or reconcile the retained job outcome first.");
+        var boundary = original.Schedule.CompletedAtUtc!.Value;
+        if (job.IncomingAttemptCount == 0)
+        {
+            if (job.Status != FirmwareUpdateJobStatus.Cancelled || job.Steps.Any(row => row.Name.StartsWith("live_")))
+                throw new InvalidOperationException("The unattempted delivery approval has not been cancelled.");
+            if (job.UpdatedAtUtc > boundary) boundary = job.UpdatedAtUtc;
+        }
+        else
+        {
+            var last = job.Steps.Where(row => row.Name == "live_code_transport").MaxBy(row => row.StepIndex);
+            if (last == null || last.Succeeded || last.StepStatus != FirmwareUpdateStepStatus.Failed ||
+                !job.Steps.Any(row => row.Name == "live_code_claim" && row.StepIndex == last.StepIndex - 1 && row.Succeeded) ||
+                job.Steps.Any(row => row.Name == "live_code_transport" && row.Succeeded) || !KnownIncomplete(job))
+                throw new InvalidOperationException("Only a confirmed incomplete delivery can be abandoned through this recovery path.");
+            if (last.CreatedAtUtc > boundary) boundary = last.CreatedAtUtc;
+        }
+        var observation = await LatestObservation(db, phone.Id, ct);
+        if (observation == null || observation.CapturedAtUtc <= boundary || observation.NccSessionId == originalBatch.NccSessionId ||
+            observation.NccSessionId != cancelledBatch.NccSessionId && observation.CapturedAtUtc < latest.CompletedAtUtc ||
+            FieldEventCatalog.ReadControllerVersion(observation.RawPayload) != (plan.SourceControllerRom, plan.SourceControllerSoftware) ||
+            !await db.NccSessions.AnyAsync(row => row.Id == observation.NccSessionId && row.TerminalId == phone.Id && row.Status == NccSessionStatus.Closed, ct))
+            throw new InvalidOperationException("Wait for a fresh matched source version report on or after the disabled schedule receipt.");
+        return (latest.Id, observation.Id);
+
+        static bool KnownIncomplete(FirmwareUpdateJob job)
+        {
+            try
+            {
+                using var state = JsonDocument.Parse(job.SafetyStateJson);
+                var root = state.RootElement;
+                return root.ValueKind == JsonValueKind.Object &&
+                    root.TryGetProperty("DefinitivelyIncomplete", out var incomplete) && incomplete.ValueKind == JsonValueKind.True &&
+                    root.TryGetProperty("TransportCompleted", out var completed) && completed.ValueKind == JsonValueKind.False &&
+                    root.TryGetProperty("ApplicationResponseSeen", out var response) && response.ValueKind == JsonValueKind.False &&
+                    root.TryGetProperty("ExpectedPackets", out var total) && total.TryGetInt32(out var expected) && expected > 0 &&
+                    root.TryGetProperty("PacketsAttempted", out var attempts) && attempts.TryGetInt32(out var attempted) && attempted >= 0 && attempted < expected &&
+                    root.TryGetProperty("attempt", out var number) && number.TryGetInt32(out var attempt) && attempt == job.IncomingAttemptCount;
+            }
+            catch (JsonException) { return false; }
+        }
     }
 
     internal static async Task EnsureLatestDeliveredCodeSchedule(HostPlatformDbContext db, Guid terminalId, Guid scheduleId, CancellationToken ct)

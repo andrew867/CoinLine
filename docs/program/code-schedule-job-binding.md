@@ -12,4 +12,6 @@ The approval checks the retained configuration and exact code record, the latest
 
 The job may be cancelled before an execution attempt or while awaiting an eligible repeat. This cancels Manager authorization, not a scheduling record already stored at the terminal; use the separate MT94 cancellation workflow for that. A new delivery approval requires a newly reviewed schedule.
 
+If a delivered schedule is abandoned before transfer or after a confirmed incomplete transfer with no remaining approval, cancel the outstanding job approval when necessary, request the exact disabled MT94, and wait for its actual application acknowledgement and a fresh matched report of the retained source controller. The unactivated configuration transition can then be cancelled without changing the source assignment or deleting the failed attempt. A completed or uncertain delivery cannot use this path.
+
 The linked approval alone does not initiate a connection. With the [incoming code server](incoming-code-server.md) listening, the terminal must pick up the exact MT94 and call the independent endpoint at the scheduled time. Transport completion, application response, target-version activation and service are distinct observations.
