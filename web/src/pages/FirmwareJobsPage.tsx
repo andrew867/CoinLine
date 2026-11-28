@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom'
 import { apiGet, apiPost } from '../api/client'
 import { FirmwareTransitionReviewPanel } from './FirmwareTransitionReviewPanel'
 import { FirmwareConfigurationTransitionPanel } from './FirmwareConfigurationTransitionPanel'
+import { firmwareJobStatus } from './firmwareJobStatus'
 
 type Row = {
   id: string
@@ -13,6 +14,9 @@ type Row = {
   status: number
   simulationMode: boolean
   approvedAtUtc: string | null
+  codeTransitionId?: string | null
+  incomingAttemptCount?: number
+  incomingRetryEligible?: boolean
 }
 
 type TermOpt = { id: string; displayName: string }
@@ -201,7 +205,7 @@ export function FirmwareJobsPage() {
                 </td>
                 <td style={{ fontFamily: 'monospace', fontSize: 11 }}>{r.terminalId}</td>
                 <td style={{ fontFamily: 'monospace', fontSize: 11 }}>{r.firmwarePackageId}</td>
-                <td>{r.status}</td>
+                <td>{firmwareJobStatus(r)}</td>
                 <td>{r.simulationMode ? 'yes' : 'no'}</td>
               </tr>
             ))}

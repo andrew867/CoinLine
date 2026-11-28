@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { apiGet, apiPost, apiPostRaw } from '../api/client'
+import { firmwareJobStatus } from './firmwareJobStatus'
 
 type Step = {
   id: string
@@ -200,7 +201,7 @@ export function FirmwareJobDetail() {
         {job.hardwareValidationNotice}
       </p>
       <p style={{ fontSize: 14 }}>
-        <strong>Simulation mode</strong>: {job.simulationMode ? 'yes' : 'no'} · <strong>Status</strong>: {job.status}
+        <strong>Simulation mode</strong>: {job.simulationMode ? 'yes' : 'no'} · <strong>Status</strong>: {firmwareJobStatus(job)}
       </p>
       <p style={{ fontFamily: 'monospace', fontSize: 12 }}>
         Terminal {job.terminalId} · Package {job.firmwarePackageId}

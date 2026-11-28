@@ -83,6 +83,7 @@ it('approves the selected staged schedule and does not offer outbound execution 
   await waitFor(() => expect(apiPost).toHaveBeenCalledWith('/api/firmware/jobs/job-fixture/approve',
     expect.objectContaining({ codeTransitionId: 'transition-fixture', maximumIncomingAttempts: 2 })))
   expect(await screen.findByText(/Approval bound to terminal-initiated delivery/)).toBeVisible()
+  expect(screen.getByText(/Approved; awaiting terminal callback/)).toBeVisible()
   expect(apiPostRaw).not.toHaveBeenCalled()
   expect(screen.queryByRole('button', { name: /Execute live/ })).not.toBeInTheDocument()
   expect(screen.getByRole('button', { name: 'Cancel job' })).toBeDisabled()
@@ -133,12 +134,13 @@ it('reports completed incoming transport separately from an unobserved response 
 
 it('displays host verification only with a matched reported part and target configuration evidence', async () => {
   vi.mocked(apiGet).mockResolvedValueOnce({ ...base, codeTransitionId: 'transition-fixture', codeScheduleId: 'schedule-fixture',
-    steps: [{ ...liveStep, name: 'live_code_transport' }], targetConfigurationAcknowledged: true, firmwareUpdateVerified: true,
+    incomingAttemptCount: 1, steps: [{ ...liveStep, name: 'live_code_transport' }], targetConfigurationAcknowledged: true, firmwareUpdateVerified: true,
     targetVersionObservation: { partNumber: 'LABNEW', software: 'A002', observedAtUtc: '2026-01-01T00:01:00Z', nccSessionId: 'new-session' }
   })
   open()
   expect(await screen.findByText('LABNEW A002')).toBeVisible()
   expect(screen.getByRole('link', { name: 'View version report' })).toHaveAttribute('href', '/ncc-sessions?sessionId=new-session')
   expect(screen.getByText(/Firmware update success \(host verification\)/)).toBeVisible()
+  expect(screen.getByText(/Host update evidence verified/)).toBeVisible()
   expect(screen.getByText(/does not certify persistent restart or terminal service/)).toBeVisible()
 })
