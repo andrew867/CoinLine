@@ -1,4 +1,5 @@
 using HostPlatform.Api.Hosting;
+using HostPlatform.Api.Services;
 using HostPlatform.Domain;
 using HostPlatform.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Mvc;
@@ -110,6 +111,26 @@ public sealed class NccSessionsController(HostPlatformDbContext db, INccSessionO
             .OfType<CallUploadCashboxRestoreObservation>().ToArray();
         if (cashboxRestores.Length > 0) return Ok(new { callUploadFrames = uploadFrames, cashboxRestores });
         return Ok(new { callUploadFrames = uploadFrames });
+    }
+
+    [HttpGet("{id:guid}/firmware-update-observations")]
+    [ResponseCache(NoStore = true)]
+    public async Task<ActionResult<object>> FirmwareUpdateObservations(Guid id, CancellationToken ct)
+    {
+        if (!await db.NccSessions.AnyAsync(session => session.Id == id, ct)) return NotFound();
+        var plans = db.FirmwareConfigurationTransitions.AsNoTracking().Where(plan => plan.TargetObservationId != null &&
+            db.DlogTransactions.Any(record => record.Id == plan.TargetObservationId && record.NccSessionId == id && record.NccVersionObservation != null));
+        var jobs = await db.FirmwareUpdateJobs.AsNoTracking().Include(job => job.Steps).Where(job => !job.SimulationMode &&
+            plans.Any(plan => plan.Id == job.CodeTransitionId)).ToListAsync(ct);
+        var observations = new List<object>();
+        foreach (var job in jobs)
+        {
+            var evidence = await IncomingFirmwareUpdateEvidence.ReadAsync(db, job, ct);
+            if (evidence.TargetVersionObservation is { } target && target.NccSessionId == id)
+                observations.Add(new { jobId = job.Id, target.PartNumber, target.Software, target.ObservedAtUtc,
+                    evidence.TargetConfigurationAcknowledged, evidence.FirmwareUpdateVerified });
+        }
+        return Ok(new { observations });
     }
 
     [HttpGet("{id:guid}/capture")]
