@@ -101,6 +101,41 @@ internal sealed class NativeSelectedTableBench(
         return batch;
     }
 
+    internal async Task<DownloadBatch> QueueRecordsAsync(IReadOnlyDictionary<int, byte[]> payloads, int revision)
+    {
+        Assert.NotEmpty(payloads);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<HostPlatformDbContext>();
+        var tables = scope.ServiceProvider.GetRequiredService<TableDistributionService>();
+        var set = new TableSet { Name = $"Independent {definitions[0].Name} candidate {revision}", TargetFirmwareVersionId = profile.Id };
+        db.Add(set);
+        await db.SaveChangesAsync();
+        var ids = new List<Guid>();
+        foreach (var (number, payload) in payloads.OrderBy(pair => pair.Key))
+        {
+            Assert.NotEmpty(payload);
+            Assert.Equal(number, payload[0]);
+            var recordDefinition = await db.TableDefinitions.SingleOrDefaultAsync(row => row.TableNumber == number);
+            if (recordDefinition == null)
+            {
+                recordDefinition = new() { TableNumber = number, Name = $"Independent record {number}" };
+                db.Add(recordDefinition);
+                await db.SaveChangesAsync();
+            }
+            var version = await tables.UpsertVersionAsync(set.Id, recordDefinition.Id, revision,
+                payload, ids.Count + 1, null, CancellationToken.None);
+            Assert.True(version.ValidationPassed);
+            ids.Add(recordDefinition.Id);
+        }
+        set.Status = TableSetStatus.Published;
+        await db.SaveChangesAsync();
+        var (batch, _) = await tables.PrepareDownloadBatchAsync(terminal.Id, set.Id, DownloadScope.Partial,
+            ids, CancellationToken.None);
+        await db.SaveChangesAsync();
+        Assert.Equal(payloads.Count, batch.Items.Count);
+        return batch;
+    }
+
     internal async Task<Guid> ConfigureInternationalFallbackQuoteAsync(string[] exactAlternatives)
     {
         // The independently observed 25-byte international rate request contained
@@ -258,6 +293,53 @@ internal sealed class NativeSelectedTableBench(
             await Task.Delay(TimeSpan.FromSeconds(1));
         }
         Assert.Fail($"Timed out waiting for the selected {label} record and ordinary terminal clear.");
+    }
+
+    internal async Task ObserveRecordsAsync(Guid batchId, string label, IReadOnlyDictionary<int, byte[]> expected,
+        TimeSpan observationTimeout)
+    {
+        var deadline = DateTime.UtcNow + observationTimeout;
+        string? previous = null;
+        while (DateTime.UtcNow < deadline)
+        {
+            Assert.False(File.Exists(Path.Combine(directory, "stop.ready")), "Bench stopped by operator.");
+            await using var scope = factory.Services.CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService<HostPlatformDbContext>();
+            var batch = await db.DownloadBatches.AsNoTracking().Include(row => row.Items)
+                .ThenInclude(item => item.TableVersion).ThenInclude(version => version!.TablePayload)
+                .Include(row => row.Items).ThenInclude(item => item.TableVersion).ThenInclude(version => version!.TableDefinition)
+                .SingleAsync(row => row.Id == batchId);
+            var actual = batch.Items.OrderBy(item => item.StepIndex).ToArray();
+            Assert.Equal(expected.Keys.Order(), actual.Select(item => item.TableVersion!.TableDefinition!.TableNumber).Order());
+            foreach (var item in actual)
+                Assert.Equal(expected[item.TableVersion!.TableDefinition!.TableNumber], TableDistributionService.GetEffectivePayload(item.TableVersion));
+            var session = batch.NccSessionId is { } sessionId
+                ? await db.NccSessions.AsNoTracking().SingleOrDefaultAsync(row => row.Id == sessionId) : null;
+            var terminalClear = session != null && await db.NccSessionFrames.AsNoTracking().AnyAsync(frame =>
+                frame.NccSessionId == session.Id && !frame.SentByHost && ((frame.LinkControl ?? 0) & NccControl.Clr) != 0);
+            var state = new { batchId, status = batch.Status.ToString(), records = actual.Select(item => new
+            {
+                number = item.TableVersion!.TableDefinition!.TableNumber, ack = item.LastAckStatus,
+                phase = item.HostDownloadPhase.ToString(), item.Succeeded
+            }).ToArray(), sessionClosed = session?.EndedAtUtc != null, terminalClear };
+            var serialized = JsonSerializer.Serialize(state);
+            if (serialized != previous) { Write(label + "-progress.json", state); previous = serialized; }
+            Assert.NotEqual(DownloadBatchStatus.Failed, batch.Status);
+            if (batch.Status == DownloadBatchStatus.Completed && session?.EndedAtUtc != null)
+            {
+                Assert.All(actual, item =>
+                {
+                    Assert.True(item.Succeeded);
+                    Assert.Equal("ack", item.LastAckStatus);
+                    Assert.Equal(TableDownloadHostPhase.Completed, item.HostDownloadPhase);
+                });
+                Assert.True(terminalClear, "A closed transport alone is not a terminal clear.");
+                Write(label + "-acknowledged.json", state);
+                return;
+            }
+            await Task.Delay(TimeSpan.FromSeconds(1));
+        }
+        Assert.Fail($"Timed out waiting for the selected {label} records and ordinary terminal clear.");
     }
 
     internal async Task WaitForGateAsync(string file, TimeSpan timeout)
