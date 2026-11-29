@@ -108,7 +108,7 @@ public sealed class LegacyTerminalTableRequirementsTests
     public void Checklist_separates_logical_screening_size_and_recognized_or_verified_wire_formats()
     {
         var payloads = new (int, byte[], string?)[] { (59, Payload(59, 1021), null), (92, Payload(92, 3061), null),
-            (26, Payload(26, 72), null), (131, Payload(131, 9224), null), (27, Payload(27, 2801), null), (29, Payload(29, 2), null) };
+            (26, Payload(26, 72), null), (131, Payload(131, 9224), null), (27, Payload(27, 2801), null), (29, Payload(29, 2), null), (30, Payload(30, 68), null) };
         var multi = LegacyTerminalTableRequirements.Review(TerminalFamilies.Find("mtr19-multipay")!, payloads,
             FirmwareTableProfiles.Find(FirmwareTableProfiles.MultiPay200));
         Assert.Equal(200, multi.ScreeningEntries);
@@ -121,7 +121,8 @@ public sealed class LegacyTerminalTableRequirementsTests
         Assert.Equal(new[] { 180 }, screening.Records[1].ScreeningSlots);
         Assert.Equal("verifiedLength", Assert.Single(multi.Tables, table => table.Name == "Terminal feature and call options").Records[0].Format);
         var prompts = Assert.Single(multi.Tables, table => table.Name == "Expanded visual prompts");
-        Assert.Equal("catalogueLength", Assert.Single(prompts.Records).Format);
+        Assert.Equal("verifiedLength", Assert.Single(prompts.Records).Format);
+        Assert.Equal("catalogueLength", Assert.Single(Assert.Single(multi.Tables, table => table.Name == "User interface settings").Records).Format);
         Assert.Contains("MT27 and MT28", prompts.Note);
         Assert.Equal("partial", prompts.Status);
         Assert.Equal("invalid", Assert.Single(multi.Tables, table => table.Name == "Text advertising").Status);
