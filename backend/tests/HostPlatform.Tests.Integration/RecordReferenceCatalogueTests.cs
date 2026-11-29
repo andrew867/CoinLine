@@ -106,6 +106,9 @@ public sealed class RecordReferenceCatalogueTests(ApiFixture factory)
         Assert.Contains("off-hook row", Profile(27, FirmwareTableProfiles.MultiPay200).GetProperty("behaviorObservation").GetString());
         Assert.Contains("acute accent", Profile(29, FirmwareTableProfiles.MultiPay200).GetProperty("behaviorObservation").GetString());
         Assert.Contains("did not outpulse", Profile(55, FirmwareTableProfiles.MultiPay200).GetProperty("behaviorObservation").GetString());
+        Assert.Contains("same local quote stayed $0.25", Profile(62, FirmwareTableProfiles.MultiPay200).GetProperty("behaviorObservation").GetString());
+        Assert.Equal(JsonValueKind.Null, Profile(62, FirmwareTableProfiles.GraphicalMultiPay180).GetProperty("behaviorObservation").ValueKind);
+        Assert.Equal(JsonValueKind.Null, Profile(62, FirmwareTableProfiles.LaterMultiPay180).GetProperty("behaviorObservation").ValueKind);
         foreach (var (number, phrase) in new[] { (30, "30 to 10 seconds"), (33, "0.125 to 2.062 seconds"),
             (34, "one genuine uploaded record"), (35, "one actual matched MT8"), (50, "dime credit returned after restart"),
             (55, "marked key permitted"), (58, "same-day timed window"), (85, "off-hook row"), (86, "off-hook row"),
