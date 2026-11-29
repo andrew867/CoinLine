@@ -5,6 +5,43 @@ namespace HostPlatform.Tests.Unit;
 public sealed class DialedNumberReviewTests
 {
     [Fact]
+    public void Area_rate_feature_and_competing_paid_toll_reference_are_reviewed_without_changing_data()
+    {
+        var profile = FirmwareTableProfiles.Find(FirmwareTableProfiles.GraphicalMultiPay180)!;
+        var records = new Dictionary<int, byte[]> { [26] = New(profile, 26), [73] = New(profile, 73),
+            [92] = New(profile, 92), [150] = New(profile, 150) };
+        Edit(26, new() { ["npaSetRating"] = "false" });
+        Edit(92, new() { ["rule-0.pattern"] = "1202", ["rule-0.wildcards"] = "7",
+            ["rule-0.classification"] = "5", ["rule-0.payment"] = "3", ["rule-0.rate"] = "127" });
+        Edit(73, new() { ["rate-127.classification"] = "7" });
+        Edit(150, new() { ["pair-1.even"] = "6", ["pair-1.odd"] = "1" });
+        var originals = records.ToDictionary(pair => pair.Key, pair => pair.Value.ToArray());
+        var disabled = Review();
+        Assert.Contains(disabled.Warnings, warning => warning.Contains("MT26 area-code set-based rating is disabled"));
+        Assert.Contains(disabled.Warnings, warning => warning.Contains("MT92 matching paid toll screening and MT150"));
+        Assert.Contains(disabled.Findings, finding => finding.TableNumber == 150 && finding.RateIndex == 20);
+        Assert.Contains(disabled.Tariffs, tariff => tariff.Index == 127 && tariff.Classification == "Host-rated inter-area toll");
+        foreach (var (number, raw) in originals) Assert.Equal(raw, records[number]);
+
+        Edit(26, new() { ["npaSetRating"] = "true" });
+        Assert.DoesNotContain(Review().Warnings, warning => warning.Contains("MT26 area-code set-based rating is disabled"));
+        Assert.Contains(Review().Warnings, warning => warning.Contains("MT92 matching paid toll screening and MT150"));
+        Edit(92, new() { ["rule-0.rate"] = "20" });
+        Assert.DoesNotContain(Review().Warnings, warning => warning.Contains("MT92 matching paid toll screening and MT150"));
+        Edit(150, new() { ["pair-1.even"] = "0" });
+        Assert.Contains(Review().Warnings, warning => warning.Contains("MT92 matching paid toll screening and MT150"));
+        Edit(150, new() { ["pair-1.even"] = "1" });
+        Assert.Contains(Review().Warnings, warning => warning.Contains("MT92 matching paid toll screening and MT150"));
+        Edit(92, new() { ["rule-0.fallback"] = "true" });
+        Assert.DoesNotContain(Review().Warnings, warning => warning.Contains("MT92 matching paid toll screening and MT150"));
+        records.Remove(26);
+        Assert.Contains(Review().Warnings, warning => warning.Contains("MT26 area-code set-based rating is disabled or not established"));
+
+        DialedNumberReviewResult Review() => DialedNumberReview.Review(profile, "12025550123", records);
+        void Edit(int number, Dictionary<string, string> updates) => records[number] = NativeTableLayouts.Find(number, records[number], profile.LayoutFor(number))!.Apply(records[number], updates);
+    }
+
+    [Fact]
     public void Different_paid_local_screening_and_exchange_rates_warn_without_claiming_precedence()
     {
         var profile = FirmwareTableProfiles.Find(FirmwareTableProfiles.GraphicalMultiPay180)!;

@@ -33,6 +33,20 @@ public sealed class TerminalDiscountReferencesTests
     }
 
     [Fact]
+    public void Reversed_scheduled_reference_is_retained_as_unreviewed_not_configured()
+    {
+        var records = Records();
+        var schedule = records[152];
+        schedule[77] = 22; schedule[79] = 8; schedule[81] = 0x10;
+        var original = schedule.ToArray();
+        var review = TerminalDiscountReferences.Review(Profile, 1, records);
+        Assert.Equal(new TerminalDiscountReference(152, "Holidays, period 2, Local", "unreviewed", 0, "Coins"), Assert.Single(review.References));
+        Assert.Equal(original, schedule);
+        schedule[77] = 2;
+        Assert.Equal("configured", Assert.Single(TerminalDiscountReferences.Review(Profile, 1, records).References).Use);
+    }
+
+    [Fact]
     public void Unsupported_missing_and_unreviewed_records_are_distinct()
     {
         var records = Records(); records.Remove(134); records[152] = [152];

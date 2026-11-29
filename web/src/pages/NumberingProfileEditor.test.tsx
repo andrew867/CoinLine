@@ -32,11 +32,15 @@ it.each([false, true])('uses firmware-specific format space and sends only chose
     onExchangeFile={vi.fn()} onSaved={vi.fn()} onDirty={vi.fn()} /></MemoryRouter>)
   await screen.findByRole('button', { name: 'Numbering rules' })
   if (!later) {
+    expect(screen.getByText(/Custom currency fields can be saved/)).toHaveTextContent('still showed $0.25, including after restart')
     fireEvent.change(screen.getByLabelText('Section or entry'), { target: { value: 'number-display' } })
     expect(screen.getByLabelText('Minimum display width')).toHaveValue(5)
     fireEvent.change(screen.getByLabelText('Section or entry'), { target: { value: 'numbering' } })
   }
-  else expect(screen.queryByText('Number display and currency')).toBeNull()
+  else {
+    expect(screen.queryByText('Number display and currency')).toBeNull()
+    expect(screen.queryByText(/Custom currency fields can be saved/)).toBeNull()
+  }
   screen.getByText(/^Spare fields/).closest('details')!.open = true
   fireEvent.change(screen.getByLabelText('Spare byte 1'), { target: { value: '129' } })
   fireEvent.click(screen.getByRole('button', { name: 'Numbering rules' }))

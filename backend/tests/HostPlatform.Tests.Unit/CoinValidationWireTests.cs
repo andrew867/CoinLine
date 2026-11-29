@@ -6,6 +6,31 @@ namespace HostPlatform.Tests.Unit;
 public sealed class CoinValidationWireTests
 {
     [Fact]
+    public void Review_identifies_another_payable_slot_for_a_partly_disabled_denomination()
+    {
+        var record = new byte[CoinValidationWire.RecordLength];
+        record[0] = CoinValidationWire.MessageType;
+        BinaryPrimitives.WriteInt16LittleEndian(record.AsSpan(1), 5);
+        BinaryPrimitives.WriteInt16LittleEndian(record.AsSpan(5), 10);
+        BinaryPrimitives.WriteInt16LittleEndian(record.AsSpan(13), 10);
+        record[65] = 3;
+        record[67] = 3;
+        record[71] = 3;
+        var records = new Dictionary<int, byte[]> { [50] = record };
+        Assert.Empty(NativeTableSetReview.Build(records).Findings);
+        record[67] = 1; // A single acceptance flag is off; the other dime is payable.
+        var finding = Assert.Single(NativeTableSetReview.Build(records).Findings);
+        Assert.Equal(50, finding.TableNumber);
+        Assert.Contains("10-cent denomination", finding.Message);
+        Assert.Contains("enabled acceptance in slot(s) 7", finding.Message);
+        Assert.Contains("inactive slot(s) 3", finding.Message);
+        record[67] = 0;
+        record[71] = 0;
+        Assert.Empty(NativeTableSetReview.Build(records).Findings);
+        Assert.Equal(1, NativeTableSetReview.Build(records).AcceptedCoinSlots);
+    }
+
+    [Fact]
     public void Reads_sixteen_configured_slot_values_without_assuming_currency_or_rewriting_flags()
     {
         var record = new byte[CoinValidationWire.RecordLength];

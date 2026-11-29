@@ -21,6 +21,20 @@ internal sealed class NativeInterfaceTimingFact : FactAttribute
     }
 }
 
+internal sealed class NativeEarlierInterfaceTimingFact : FactAttribute
+{
+    internal const string EnableVariable = "COINLINE_NATIVE_EARLIER_INTERFACE";
+
+    public NativeEarlierInterfaceTimingFact()
+    {
+        if (Environment.GetEnvironmentVariable(EnableVariable) != "1" ||
+            new[] { NativeInterfaceTimingFact.DirectoryVariable, NativeInterfaceTimingFact.WireIdVariable,
+                NativeInterfaceTimingFact.RecordVariable, NativeInterfaceTimingFact.DigestVariable,
+                PostgresIntegrationFact.ConnectionVariable }.Any(variable => string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(variable))))
+            Skip = "Requires independent earlier Multi-pay controls, reviewed MT30 and isolated PostgreSQL.";
+    }
+}
+
 [Collection("PostgreSQL integration")]
 public sealed class NativeInterfaceTimingBenchTests
 {
@@ -50,6 +64,36 @@ public sealed class NativeInterfaceTimingBenchTests
         if (phase is "both" or "baseline") await Deliver(baseline, 1, "baseline");
         if (phase == "both") await bench.WaitForGateAsync("edit.ready", TimeSpan.FromMinutes(20));
         if (phase is "both" or "edited") await Deliver(edited, 2, "edited");
+
+        async Task Deliver(byte[] payload, int revision, string label)
+        {
+            var batch = await bench.QueueAsync(payload, revision);
+            bench.Write($"ready-{label}.json", new { port = bench.Port, batchId = batch.Id,
+                sha256 = TablePayloadHasher.Sha256Hex(payload), recordNumber = 30 });
+            await bench.ObserveAsync(batch.Id, label, payload, TimeSpan.FromMinutes(24));
+        }
+    }
+
+    [NativeEarlierInterfaceTimingFact]
+    public async Task Earlier_selected_interface_reference_edit_and_restoration_require_native_observations()
+    {
+        var baseline = await File.ReadAllBytesAsync(Environment.GetEnvironmentVariable(NativeInterfaceTimingFact.RecordVariable)!);
+        Assert.Equal("e0b1cff16a09fc20cc24781a5fafa1b1003b7f391ca317ee26eb849f0bd7cf5f",
+            TablePayloadHasher.Sha256Hex(baseline).ToLowerInvariant());
+        Assert.Equal(Environment.GetEnvironmentVariable(NativeInterfaceTimingFact.DigestVariable)!.ToLowerInvariant(),
+            TablePayloadHasher.Sha256Hex(baseline).ToLowerInvariant());
+        var edited = Edit(baseline);
+        var directory = Environment.GetEnvironmentVariable(NativeInterfaceTimingFact.DirectoryVariable)!;
+        var wireId = Environment.GetEnvironmentVariable(NativeInterfaceTimingFact.WireIdVariable)!;
+        await using var bench = await NativeSelectedTableBench.StartAsync(directory, wireId,
+            FirmwareTableProfiles.MultiPay200, "mtr19-multipay", 30, "Earlier interface timing");
+
+        await Deliver(baseline, 1, "baseline");
+        await bench.WaitForGateAsync("observed-baseline.ready", TimeSpan.FromMinutes(24));
+        await Deliver(edited, 2, "edited");
+        await bench.WaitForGateAsync("observed-edited-and-restart.ready", TimeSpan.FromMinutes(24));
+        await Deliver(baseline, 3, "restored");
+        await bench.WaitForGateAsync("observed-restored.ready", TimeSpan.FromMinutes(24));
 
         async Task Deliver(byte[] payload, int revision, string label)
         {

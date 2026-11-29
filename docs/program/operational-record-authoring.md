@@ -21,6 +21,19 @@ MT31 uses separate 37-byte earlier and later layouts. The later profile exposes 
 
 MT62 uses the identified 353-byte layouts. Enter digit collection, payment classification, rate-response mapping and other named settings independently of the rules. The earlier profile exposes currency display and voice settings, with 132 bytes available for display-format rules. The later profile has 140 bytes for those rules and does not expose the earlier currency tail. Both have 180 bytes for dialing rules. Use the linked-rule editor to create at least one complete dialing rule, then create display-format rules or deliberately choose **Leave display formatting empty**. A new graph rejects unknown digit codes, unassigned classifications, broken or circular links, and rules that exceed the target's packed space. A reviewed existing imported record is still edited through the existing preservation-aware workflow rather than re-created from defaults. The key-card configuration value is entered separately, not in reviewed JSON.
 
+## Earlier MT62 currency display comparison
+
+An independent earlier Multi-pay terminal received three selected 353-byte MT62 revisions through ordinary Craft download. Each original queued batch received MT14, terminal clear and peer closure; the terminal reported Completed 02. The reference's currency tail was zero. The typed editor configured a dollar symbol, spoken currency selector 6, minimum width 4, precision 2 and the custom-format flag. A third revision changed only the symbol to C$. The unchanged reference save reproduced every byte; offsets 0 through 344 were identical in all three versions, and only offsets 345 and 346 changed between the two custom records.
+
+| Selected revision | Observed initial local price |
+| --- | --- |
+| Reference | $0.25 |
+| Custom dollar | $0.25 |
+| Custom C$ | $0.25 |
+| Custom C$, disconnected restart | $0.25 |
+
+The payment prompt remained the same, and no payment or voice call was made. Retained record bytes could not be identified conclusively in the saved state. Both native runs exited normally. The positive device-observation gate was stopped deliberately; the exact packing test passed, but the native behavior test did not. Restoration was withheld by that gate and the isolated copies were discarded from service, not deleted. The result does not establish whether the fields are unused in this particular terminal, require another condition or are not retained. Keep the typed editor available for compatible records without presenting custom currency display or voice as qualified. The original reference and independent service configuration were not modified.
+
 For ordinary paid service, review the payment class of broad destination rules as well as the rate table. A broad local or toll rule marked **No payment** can allow calls without collecting the intended tariff. The editor and configuration review flag that combination, including an entirely unset host-rate response map, as advisory findings. A free-only service may intentionally use that classification. Do not use broad free classifications as a substitute for exact free-service screening entries; validate regular paid calls independently of free calls.
 
 Creating an operational record does not register a terminal, assign a set, publish it or initiate a download. A structurally valid record does not demonstrate workable call timing, payment behavior or modem supervision. Review the actual site configuration and dependencies before publication and retain separate terminal acknowledgement and behavior evidence.
@@ -49,7 +62,18 @@ The observed change brackets the baseline transition between 25.8 and 32.9 secon
 
 To repeat the host bench, supply fresh isolated PostgreSQL and an empty `COINLINE_NATIVE_INTERFACE_RUN_DIR`, an independent fictional `COINLINE_NATIVE_INTERFACE_WIRE_ID`, the complete reviewed baseline in `COINLINE_NATIVE_INTERFACE_RECORD`, and its independent `COINLINE_NATIVE_INTERFACE_SHA256`. The opt-in `NativeInterfaceTimingBenchTests` creates the baseline and the one-word edit through the existing codec. Place `edit.ready` in its evidence directory after actual baseline observation to queue the separate edited revision. The optional `COINLINE_NATIVE_INTERFACE_PHASE` selects one or both stages. Both the isolated real receipt observer and independent byte-preservation test passed; actual panel timing was separately inspected.
 
-This qualifies the inactivity timer on the tested graphical profile. Other prompt and scroll timers, other terminal profiles, and physical equipment remain separate acceptance requirements.
+An independent earlier two-line Multi-pay comparison used the same complete 68-byte candidate as a selected reference, not as assumed evidence of matching behavior. The reference, single-word 10-second edit and exact original 30-second restoration all received individual application acknowledgements, terminal clear, closed sessions and Completed 02 on the terminal. The receiver was lifted without entering digits or inserting payment. Each observation used the same recorded frame offsets at 60 frames per emulated second.
+
+| Earlier terminal observation | 8.6 s | 13.7 s | 25.8 s | 32.9 s |
+| --- | --- | --- | --- | --- |
+| Selected 30-second reference | Card insertion hint | Caller prompt | Card insertion hint | Hang-up prompt |
+| Selected 10-second edit | Card insertion hint | Hang-up prompt | Hang-up prompt | Hang-up state |
+| Disconnected restart with edit | Card insertion hint | Hang-up prompt | Hang-up prompt | Hang-up state |
+| Exact selected 30-second restoration | Card insertion hint | Caller prompt | Card insertion hint | Hang-up prompt |
+
+The decisive native images at 8.6 and 13.7 seconds were byte-identical between the edited and disconnected restart observations. The 25.8 and 32.9-second images were byte-identical between the reference and restoration observations. The no-input runs returned the handset normally, sent no outgoing voice digits, and ended successfully. The exact 68-byte retained record was not independently located in the saved memory; retention here means observed behavior after restart, not a byte-for-byte memory readback. The focused PostgreSQL/native and packing tests passed without skips.
+
+This qualifies the inactivity timer on the two independently tested earlier and graphical Multi-pay profiles. Other prompt and scroll timers, other terminal profiles, and physical equipment remain separate acceptance requirements.
 
 ## Native MT33 modem line-seizure timing qualification
 

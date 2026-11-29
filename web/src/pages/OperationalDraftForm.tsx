@@ -98,6 +98,9 @@ export function OperationalDraftForm({ templates, busy, onCreate, onDirty }: {
       {templates.map(template => <option key={template.profile} value={template.profile}>{template.profile}, {template.length} bytes</option>)}
     </select></label>
     {spec && section && <>
+      {spec.number === 62 && formatCapacity === 132 && <p className="page-intro">
+        Custom currency fields can be saved, but their display behavior is not qualified. The tested earlier terminal
+        acknowledged a symbol edit from $ to C$ and still showed $0.25, including after restart.</p>}
       <p role="status">{complete} of {fields.length} settings assigned. {fields.length - complete} still need a valid value.</p>
       <div className="table-config-selectors">
         <label>Settings section<select value={section.key} onChange={event => setSectionKey(event.target.value)} disabled={busy}>
