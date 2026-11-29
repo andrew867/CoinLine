@@ -105,6 +105,8 @@ public sealed class RecordReferenceCatalogueTests(ApiFixture factory)
             Assert.True(Profile(number, FirmwareTableProfiles.MultiPay200).GetProperty("terminalAcknowledged").GetBoolean());
         Assert.Contains("off-hook row", Profile(27, FirmwareTableProfiles.MultiPay200).GetProperty("behaviorObservation").GetString());
         Assert.Contains("acute accent", Profile(29, FirmwareTableProfiles.MultiPay200).GetProperty("behaviorObservation").GetString());
+        Assert.Contains("combined scrolling, flash and alternating message sequences", Profile(29, FirmwareTableProfiles.MultiPay200).GetProperty("behaviorObservation").GetString());
+        Assert.DoesNotContain("combined scrolling", Profile(29, graphical.Id).GetProperty("behaviorObservation").GetString());
         Assert.Contains("returned to the original bracket on restoration", Profile(30, FirmwareTableProfiles.MultiPay200).GetProperty("behaviorObservation").GetString());
         Assert.Equal(JsonValueKind.Null, Profile(30, FirmwareTableProfiles.LaterMultiPay180).GetProperty("behaviorObservation").ValueKind);
         Assert.Contains("did not outpulse", Profile(55, FirmwareTableProfiles.MultiPay200).GetProperty("behaviorObservation").GetString());
