@@ -55,8 +55,8 @@ public sealed class DiscountCalendarWireTests
     public void Ordered_enabled_second_period_retains_bytes_and_warns_about_native_selection()
     {
         var record = NewRecord();
-        // The actual holiday discriminator used an earlier disabled 00:00–01:00
-        // interval and an enabled 02:00–08:00 second local interval.
+        // The actual holiday discriminator used an earlier disabled 00:00 to 01:00
+        // interval and an enabled 02:00 to 08:00 second local interval.
         record[15] = 11; record[16] = 29;
         record[71] = 1; record[77] = 2; record[79] = 8; record[81] = 0x10;
         record[94] = 0x57;
