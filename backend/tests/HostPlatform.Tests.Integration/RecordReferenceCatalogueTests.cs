@@ -91,7 +91,9 @@ public sealed class RecordReferenceCatalogueTests(ApiFixture factory)
         Assert.Contains("Sixteen downloaded bitmap frames", Profile(131, graphical.Id).GetProperty("behaviorObservation").GetString());
         Assert.Contains("disabled record restored the paid prompt", Profile(58, graphical.Id).GetProperty("behaviorObservation").GetString());
         Assert.Contains("one-bit marked choice permitted", Profile(133, graphical.Id).GetProperty("behaviorObservation").GetString());
-        Assert.Contains("No image data was transferred", Profile(94, graphical.Id).GetProperty("behaviorObservation").GetString());
+        Assert.Contains("21 target record acknowledgements", Profile(94, graphical.Id).GetProperty("behaviorObservation").GetString());
+        Assert.Contains("one reviewed graphical pair only", Profile(94, graphical.Id).GetProperty("behaviorObservation").GetString());
+        Assert.Contains("Info, Help and Back navigation", Profile(133, graphical.Id).GetProperty("behaviorObservation").GetString());
         Assert.True(Profile(94, graphical.Id).GetProperty("terminalAcknowledged").GetBoolean());
         Assert.True(Profile(58, graphical.Id).GetProperty("terminalAcknowledged").GetBoolean());
         Assert.Contains("access denied", Profile(58, graphical.Id).GetProperty("behaviorObservation").GetString());
