@@ -101,7 +101,7 @@ public sealed class NativeModemTimingBenchTests
     {
         Assert.Equal(36, source.Length);
         Assert.Equal(33, source[0]);
-        var layout = NativeTableLayouts.Find(33, source, FirmwareTableProfiles.GraphicalMultiPay180)!;
+        var layout = Assert.IsType<NativeTableLayout>(NativeTableLayouts.Find(33, source, NativeTableLayouts.Later));
         var field = layout.Sections.SelectMany(section => section.Fields).Single(field => field.Key == "seizeDelay");
         Assert.Equal("10", field.Read(source));
         Assert.Equal(source, layout.Apply(source, new Dictionary<string, string>()));
