@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link, useSearchParams } from 'react-router-dom'
 import { apiDownload, apiGet, apiPostBareOk } from '../api/client'
 import { NccClockObservations } from './NccClockObservations'
+import { NccFirmwareUpdateObservations } from './NccFirmwareUpdateObservations'
 
 type NccSessionRow = {
   id: string
@@ -181,6 +182,7 @@ export function NccSessionsPage() {
 
       {sessionId && <p>Showing the selected retained session, including archived records. <Link to="/ncc-sessions">Show all sessions</Link></p>}
       {sessionId && !loading && !err && rows.some(row => row.id === sessionId) && <NccClockObservations key={`clock-${sessionId}`} sessionId={sessionId} />}
+      {sessionId && !loading && !err && rows.some(row => row.id === sessionId) && <NccFirmwareUpdateObservations key={`firmware-${sessionId}`} sessionId={sessionId} />}
       {!sessionId && <label style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 12 }}>
         <input
           type="checkbox"
