@@ -69,4 +69,23 @@ public sealed class DiscountCalendarWireTests
         Assert.Equal(original, NativeTableLayouts.Find(152, record)!.Apply(record, new Dictionary<string, string>()));
         Assert.Equal(original, record);
     }
+
+    [Fact]
+    public void Partial_holiday_first_period_is_preserved_and_selection_is_unqualified()
+    {
+        var record = NewRecord();
+        record[15] = 11; record[16] = 29;
+        record[69] = 2; record[71] = 8; record[73] = 0x90;
+        record[94] = 0x57;
+        var original = record.ToArray();
+        var findings = Review(record);
+        Assert.Contains(findings, item => item.Message.Contains("enabled partial-day first discount period"));
+        Assert.DoesNotContain(findings, item => item.Message.Contains("enabled second discount period"));
+        var layout = NativeTableLayouts.Find(152, record)!;
+        Assert.Equal(original, layout.Apply(record, new Dictionary<string, string>()));
+        Assert.Equal(original, record);
+        var allDay = layout.Apply(record, new Dictionary<string, string> { ["period-6.startHour"] = "0", ["period-6.endHour"] = "24" });
+        Assert.DoesNotContain(Review(allDay), item => item.Message.Contains("partial-day first discount period"));
+        Assert.Equal(0x90, allDay[73]);
+    }
 }

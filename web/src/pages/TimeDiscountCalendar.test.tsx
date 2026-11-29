@@ -58,6 +58,16 @@ it('distinguishes the configured second-period mask from unqualified terminal se
     .toMatchObject({ selection: { kind: 'unavailable' } })
 })
 
+it('also identifies an enabled partial-day holiday first period as unqualified', () => {
+  const first = { 'holiday-7.month': '11', 'holiday-7.day': '29', 'period-6.startHour': '2', 'period-6.endHour': '8',
+    'period-6.localIndex': '0', 'period-6.localPayment': '1', 'period-7.startHour': '0', 'period-7.endHour': '0', 'period-7.localPayment': '0' }
+  expect(evaluate('2026-11-29', '05:58', 'local', 'coin', first)).toMatchObject({ day: 'Holidays', orderConflict: false,
+    selection: { kind: 'matched', period: 1, discountIndex: 0, eligible: true, terminalSelectionUnverified: true } })
+  expect(evaluate('2026-11-29', '01:59', 'local', 'coin', first)).toMatchObject({ selection: { kind: 'none' } })
+  expect(evaluate('2026-11-29', '05:58', 'local', 'coin', { ...first, 'period-6.startHour': '0', 'period-6.endHour': '24' }))
+    .toMatchObject({ selection: { period: 1, terminalSelectionUnverified: false } })
+})
+
 it('does not guess from unavailable, out-of-range, or unsupported imported values', () => {
   expect(evaluate('2026-11-25', '24:00')).toMatchObject({ kind: 'unavailable' })
   expect(evaluate('2026-11-25', '10:00', 'local', 'coin', { 'holiday-9.day': '' })).toMatchObject({ kind: 'unavailable' })

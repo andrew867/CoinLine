@@ -112,6 +112,12 @@ public static partial class NativeTableLayouts
                 if (HasEnabledDiscount(secondZones))
                     findings.Add($"{days[day]} has an enabled second discount period. A tested graphical holiday schedule did not apply its second-period discount even with ordered daily intervals. Verify terminal selection before relying on this setting.");
             }
+            if (day == 3 && first.Value.Start < first.Value.End && first.Value != (0, 1440))
+            {
+                var firstOffset = DiscountPeriodStart + day * 2 * DiscountPeriodSize;
+                if (HasEnabledDiscount(record.Slice(firstOffset + 4, DiscountZones.Length)))
+                    findings.Add("Holiday schedule has an enabled partial-day first discount period. A tested graphical holiday schedule did not apply that configured discount. Verify terminal selection before relying on this setting.");
+            }
         }
         return findings;
     }
