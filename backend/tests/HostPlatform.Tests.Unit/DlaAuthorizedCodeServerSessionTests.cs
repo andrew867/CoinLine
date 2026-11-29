@@ -76,6 +76,30 @@ public sealed class DlaAuthorizedCodeServerSessionTests
     }
 
     [Fact]
+    public async Task Unanswered_request_prompts_are_bounded_without_authorization_or_delivery()
+    {
+        var (server, terminal) = MemoryDuplexPair.CreateUnbounded();
+        await using var serverDispose = server; await using var terminalDispose = terminal;
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var serve = DlaAuthorizedCodeServerSession.RunAsync(server,
+            (_, _) => throw new InvalidOperationException("Unexpected authorization"),
+            Options with { SessionTimeout = TimeSpan.FromSeconds(4), RequestTimeout = TimeSpan.FromSeconds(3),
+                AckTimeoutMs = 100, MaximumRetries = 1 }, timeout.Token);
+
+        // Deliberately do not answer either request prompt; there must be no grant or delivery.
+        var prompts = new byte[2];
+        await ReadExactly(terminal, prompts, timeout.Token);
+        Assert.Equal(new[] { XmodemConstants.CrcRequest, XmodemConstants.CrcRequest }, prompts);
+        var result = await serve.WaitAsync(timeout.Token);
+        Assert.False(result.RequestReceived || result.AuthorizationMatched || result.TransportCompleted || result.Success);
+        Assert.Empty(result.DeliveredBlocks);
+        Assert.Equal(0, result.PacketsAttempted);
+        Assert.Equal(0, result.PacketsAcknowledged);
+        using var noMore = new CancellationTokenSource(TimeSpan.FromMilliseconds(100));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => { await terminal.ReadAsync(new byte[1], noMore.Token); });
+    }
+
+    [Fact]
     public async Task Required_response_is_separate_from_completed_transport()
     {
         var image = new byte[2 * 4096]; var request = Request(2, 1);

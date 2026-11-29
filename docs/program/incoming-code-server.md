@@ -18,4 +18,6 @@ On the job detail page, a new claimed attempt has a pending result. The previous
 
 The PostgreSQL and loopback TCP regression uses generated payloads and separate fixture contacts. It exercises the normal MT94 receipt, premature and mismatched callbacks, concurrent claims, exact selected-block delivery, application response, later target-version report and target configuration receipt. This is not a physical device qualification.
 
+The production implementation uses the single approved incoming listener and bounded request receiver. Unanswered request prompts are retried only within the configured limits; the independent regression requires an unanswered retry to finish without authorization, transfer or acknowledged packets. This deliberately does not claim an additional native transfer or hardware result.
+
 For the independent terminal-executed acceptance procedure and required evidence, see [native two-version update acceptance](native-upgrade-qualification.md).
