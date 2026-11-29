@@ -106,7 +106,36 @@ A separate comparison tested the ordinary manually dialed route rather than the 
 
 All three native runs exited normally. The exact retained screening and restriction records were verified after each run, with original and edited alternatives absent where expected. Coin counters remained unchanged. No payment, external route, answer or physical hardware is claimed. The real isolated PostgreSQL/native and reserved-field editor tests passed, two tests with zero failures and zero skips.
 
-The tested level-four free screening and QAK routes are qualified separately. Graphical choice controls, marked paid routes, level three, overnight transitions, cover override, other terminal profiles and physical equipment remain unqualified.
+The tested level-four free screening and QAK routes are qualified separately.
+
+## Native level-four permitted mixed-panel graphical choice
+
+The existing graphical starter menu was extended with one free local-only choice at panel 1, key 3. The native editor retained the other menu and rotation fields. The selected reference comprised MT131, MT132, MT133 and disabled MT58, all individually acknowledged, with terminal clear and **Completed 02**. All four payloads matched the normally saved state. Marking the choice subsequently changed one bit in MT133, with the entire remaining 9,223 bytes and other bits unchanged.
+
+| Selected transfer | SHA-256 | Actual application result |
+| --- | --- | --- |
+| Reference MT131 | `5992b9534571aee05ff1332ec6eb08d65b6ebe80ee90d7666b6f5154eee20004` | ACK |
+| Reference MT132 | `4e0570c81fa7d326ebeb5d0e8f71aaffc150e26febeafdb39cbea629ae91071c` | ACK |
+| Reference unmarked MT133 | `ec4f3cd62f8201485a7c121ff222dfe662d31426a90be85dc67a398cd9b30f55` | ACK |
+| Reference disabled MT58 | `111928d2a0b35b01dac4f193ffd81b9e468d0f8bf0cc7d1590b667fecf403c9a` | ACK |
+| Selected all-day level-four MT58 | `d52e827360f9cadd4db1bdc106949c6c39e0e3f639754cf0f2680239d763e662` | ACK, terminal clear, Completed 02 |
+| Selected one-bit marked MT133 | `c6b11c0ba90dc07c6ce8d64748a72bb5d16042c7f691b9811606e45e9c38a374` | ACK, terminal clear, Completed 02 |
+| Exact unmarked MT133 and disabled MT58 restoration | Original reference digests | Both ACK, terminal clear, Completed 02 |
+
+The initial independent warm observation used a delayed first receiver lift and displayed ordinary dial and payment prompts instead of the authored menu. It sent no destination. No positive gate was released. Repeating from the same normally saved reference with the prior known first-hook timing rendered the authored menu and the free choice. The remaining controls used the same first-hook timing and physical side key, not a manually substituted dialed destination.
+
+| Actual native choice control | Result |
+| --- | --- |
+| Disabled, unmarked mixed-panel choice | Complete local destination outpulse |
+| Level four, unmarked choice | Visible authored menu, No access, zero outgoing digits |
+| Separate restart, level four and unmarked choice | Identical denial screenshot, zero outgoing digits |
+| Level four, marked choice | Visible authored menu, complete local destination outpulse |
+| Separate restart, level four and marked choice | Complete local destination outpulse |
+| Original unmarked and disabled restoration, restart | Complete local destination outpulse |
+
+The exact marked and restricted records were retained following the selected change, and the exact original records were retained after restoration and the final independent restart, with the edited alternatives absent. Coin counters remained unchanged. All native runs exited normally; no payment input, external voice destination or answer occurred. The real isolated PostgreSQL/native gate and exact editor test both passed, two tests with zero failures and zero skips.
+
+Together these comparisons qualify the tested free QAK, ordinary screening and mixed-panel choice options, not every graphical screen type, marked paid routes, level three, overnight transitions, cover override, other terminal profiles or physical equipment. The timing-dependent menu observation remains specific to the tested setup.
 
 ## Repeating the host bench
 
@@ -118,3 +147,4 @@ The level-two comparison uses `NativeServiceRestrictionLevelTwoBenchTests`, `COI
 
 The level-four comparison uses `NativeServiceRestrictionLevelFourBenchTests`, `COINLINE_NATIVE_RESTRICT_LEVEL_FOUR_RUN_DIR` and `COINLINE_NATIVE_RESTRICT_LEVEL_FOUR_WIRE_ID`. Follow `ready-reference.json`, `ready-restricted.json`, `ready-marked.json` and `ready-restored.json` in sequence. Independently verify the exact reference, denial and retained denial, marked free route and retained marked route, and final restoration before releasing the corresponding `observed-reference.ready`, `observed-restricted.ready`, `observed-marked.ready` and `observed-restored.ready` gates. Never release a positive gate for an unobserved behavior. The last batch contains the two original records only.
 The ordinary screening comparison uses `NativeServiceRestrictionScreeningBenchTests`, `COINLINE_NATIVE_RESTRICT_SCREENING_RUN_DIR`, `COINLINE_NATIVE_RESTRICT_SCREENING_WIRE_ID` and `COINLINE_NATIVE_RESTRICT_SCREENING_REFERENCE`. The reference path must contain the reviewed synthetic 3,061-byte MT92 record matching the recorded digest, not a live or customer table. The separate synthetic editor regression does not require this file. Use the same four ready and observed gates as the key comparison, but manually enter the local-only destination; the final selected restore contains MT92 and MT58. Only release a gate after the corresponding actual behavior and retained-state observations.
+The mixed-panel graphical choice comparison uses `NativeServiceRestrictionGraphicalChoiceBenchTests`, `COINLINE_NATIVE_RESTRICT_GRAPHICAL_RUN_DIR` and `COINLINE_NATIVE_RESTRICT_GRAPHICAL_WIRE_ID`. The first selected batch contains three graphical records and disabled MT58. Observe all four acknowledgements and a normal retained restart. Verify that the authored menu and exact free local choice genuinely function before releasing the reference gate. The next selected batches contain only MT58 and MT133 respectively. Repeat each control from normally saved state with matched first-hook timing. Restore only the exact original MT58 and MT133 and repeat the original choice after restart. No payment or external voice service is necessary.
