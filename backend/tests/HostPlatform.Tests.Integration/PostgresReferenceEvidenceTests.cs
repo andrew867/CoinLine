@@ -1,4 +1,6 @@
+using System.Net;
 using System.Net.Http.Json;
+using System.Net.Sockets;
 using System.Text.Json;
 using HostPlatform.Domain;
 using HostPlatform.Infrastructure.Persistence;
@@ -17,10 +19,14 @@ public sealed class PostgresReferenceEvidenceTests
     public async Task Registered_records_do_not_promote_or_hide_profile_specific_native_observations()
     {
         var key = Guid.NewGuid().ToString("N");
+        var probe = new TcpListener(IPAddress.Loopback, 0); probe.Start();
+        var nccPort = ((IPEndPoint)probe.LocalEndpoint).Port; probe.Stop();
         await using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(web => web
             .UseEnvironment("Production").UseSetting("Security:OperatorTokenKey", TestOperatorAuthentication.SigningKey)
             .UseSetting("ConnectionStrings:Default", Environment.GetEnvironmentVariable(PostgresIntegrationFact.ConnectionVariable))
             .UseSetting("Security:Mode", "ApiKey").UseSetting("Security:ApiKeys:0", key)
+            .UseSetting("Ncc:BindAddress", "127.0.0.1").UseSetting("Ncc:Port", nccPort.ToString())
+            .UseSetting("SipModem:Enabled", "false")
             .UseSetting("Observability:MetricsEnabled", "false").UseSetting("Platform:Seed:EnableDemoData", "false"));
         using var client = TestOperatorAuthentication.CreateAuthenticatedClient(factory);
         client.DefaultRequestHeaders.Add("X-API-Key", key);
