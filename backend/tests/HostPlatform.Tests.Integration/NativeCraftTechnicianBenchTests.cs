@@ -101,6 +101,8 @@ public sealed class NativeCraftTechnicianBenchTests
                     Assert.Equal("Bench technician", entry.DisplayNameSnapshot);
                     var activity = await client.GetFromJsonAsync<JsonElement>($"/api/technicians/activity?technicianId={tech}");
                     var row = Assert.Single(activity.GetProperty("items").EnumerateArray(), item => item.GetProperty("id").GetGuid() == entry.TransactionId);
+                    Assert.Equal(terminal.Id, row.GetProperty("terminalId").GetGuid());
+                    Assert.Equal("Independent service bench", row.GetProperty("terminalName").GetString());
                     Assert.Equal(996, row.GetProperty("opcode").GetInt32());
                     Assert.Equal("matched", row.GetProperty("matchStatus").GetString());
                     Assert.Equal("Bench technician", row.GetProperty("technicianName").GetString());
