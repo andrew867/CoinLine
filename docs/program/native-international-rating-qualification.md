@@ -26,3 +26,20 @@ Both selected MT151-only records received application acknowledgement, terminal 
 | Neighbor with a specific code, prefix 33 | $0.75 | $0.75 |
 
 The target's default-rate quote and both neighbor screenshots exactly matched the previous 75-cent reference. The denial was unchanged in two successive native observations. The handset was replaced after each control, with no payment, outgoing voice or external call. The focused real selected-host and exact editor tests passed (two passed, none skipped). The edited 604-byte record `f250c78218a9ab8d7a5029e26040b79c50633fd3507c6246caadf645bbce3e78` remained in saved storage after normal exit and an independent disconnected restart. The restarted target denial and unchanged 75-cent neighbor were both pixel-identical to the edited observations. This establishes explicit code 100 fallback selection of the default and reject modes and their retained behavior, not implicit unmatched destinations, host-rated fallback or physical equipment.
+
+## Explicit destination fallback to host rating
+
+Two independent isolated graphical terminal runs began from the known reject-mode record above. The editor changed only the fallback-action bits to **Ask CoinLine**. Both selected MT151-only transfers received an application acknowledgement, terminal clear, a closed session and **Completed 02**. The explicit fallback destination, default rate and all unrelated bytes were retained.
+
+The first run sent a genuine international MT63 but the host plan contained only exact rules for the complete dialed number forms. This profile reported a six-digit international rate key rather than the complete destination. The host correctly returned an unknown-prefix denial and the terminal displayed its unavailable-rate prompt. The positive integration assertion failed, and that result was retained. The subsequent independent run used a paid rate for the exact observed key instead of either full-number form.
+
+| Verified result | Exact observed rate key |
+| --- | --- |
+| International MT63 | One actual request, six-digit key, international indicator set |
+| Host decision | Allowed, $0.90 initial charge |
+| Actual MT64 | Rate information 1; 90 cents for 60 seconds, then 30 cents for 60 seconds |
+| Terminal display | Wait for rating, followed by $0.90 |
+| Unchanged specific-rate neighbor | $0.75, pixel-identical to prior controls |
+| Additional host requests from the neighbor | None |
+
+The isolated PostgreSQL-backed selected-host and exact editor tests passed (two passed, none skipped). There was exactly one new rate-response audit in the corrected run. The terminal was placed on hook after each observation and exited normally without payment or an outgoing voice call. Saved storage contained exactly one copy of the edited 604-byte record with SHA-256 `fdb5eedbcb742b7525233443cee161201beb5208750e6f98f5573848d6fbe5d2` and no copies of the previous reject-mode record. This establishes explicit host fallback, the initial quote, the transmitted subsequent-minute terms and retention. It does not establish a host quote after a further restart, subsequent-minute charging during a connected call, implicit no-match behavior or physical equipment compatibility.
