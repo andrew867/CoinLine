@@ -33,6 +33,7 @@ public sealed class DlaAuthorizedCodeServerSessionTests
         Assert.Equal(1, calls); Assert.True(result.RequestReceived && result.AuthorizationMatched && result.TransportCompleted && result.ApplicationResponseSeen && result.Success);
         Assert.Equal(new byte[] { 2 }, result.DeliveredBlocks); Assert.Equal(5, result.PacketsSent); Assert.Equal(1, result.RequestedBlockCount);
         Assert.Equal(5, result.ExpectedPackets); Assert.Equal(5, result.PacketsAttempted); Assert.False(result.DefinitivelyIncomplete);
+        Assert.Equal(5, result.PacketsAcknowledged); Assert.Equal("ack", result.LastTransferControl);
         Assert.Equal(69, observed.Length); Assert.All(observed.ToArray(), value => Assert.Equal(0, value));
         Assert.DoesNotContain("sha256", JsonSerializer.Serialize(result), StringComparison.OrdinalIgnoreCase);
     }
@@ -115,7 +116,53 @@ public sealed class DlaAuthorizedCodeServerSessionTests
         Assert.True(result.AuthorizationMatched); Assert.False(result.TransportCompleted);
         Assert.Equal(5, result.ExpectedPackets); Assert.Equal(failAt, result.PacketsAttempted);
         Assert.Equal(failAt - 1, result.PacketsSent);
+        Assert.Equal(failAt - 1, result.PacketsAcknowledged);
+        Assert.Contains("Transport write failed", result.Detail);
         Assert.Equal(incomplete, result.DefinitivelyIncomplete);
+    }
+
+    [Fact]
+    public async Task Nak_then_peer_close_keeps_exact_acknowledged_count_and_stops_retrying_the_closed_link()
+    {
+        var image = new byte[2 * 4096];
+        var (server, terminal) = MemoryDuplexPair.CreateUnbounded();
+        await using var serverDispose = server; await using var terminalDispose = terminal;
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var serve = DlaAuthorizedCodeServerSession.RunAsync(server, (_, _) => ValueTask.FromResult<DlaAuthorizedPayload?>(
+            new(image, Convert.ToHexString(SHA256.HashData(image)), [1])), Options);
+        await Send(terminal, Request(1, 1));
+        await terminal.WriteAsync(new byte[] { XmodemConstants.CrcRequest }, timeout.Token);
+        var first = new byte[1029]; await ReadExactly(terminal, first, timeout.Token);
+        Assert.Equal(1, first[1]); await terminal.WriteAsync(new byte[] { XmodemConstants.Ack }, timeout.Token);
+        var second = new byte[1029]; await ReadExactly(terminal, second, timeout.Token);
+        Assert.Equal(2, second[1]); await terminal.WriteAsync(new byte[] { XmodemConstants.Nak }, timeout.Token);
+        var repeated = new byte[1029]; await ReadExactly(terminal, repeated, timeout.Token);
+        Assert.Equal(second, repeated);
+        await terminal.DisposeAsync();
+        var result = await serve;
+        Assert.True(result.DefinitivelyIncomplete); Assert.False(result.TransportCompleted);
+        Assert.Equal(2, result.PacketsAttempted); Assert.Equal(1, result.PacketsAcknowledged);
+        Assert.Equal("peer_closed", result.LastTransferControl);
+        Assert.Contains("Receiver closed transport while waiting for packet 2 acknowledgement", result.Detail);
+        Assert.Contains(result.Events, entry => entry.Kind == "packet_control" && entry.Packet == 2 && entry.Result == "nak");
+    }
+
+    [Fact]
+    public async Task Ack_deadline_and_peer_close_are_distinct_transport_outcomes()
+    {
+        var image = new byte[2 * 4096];
+        var (server, terminal) = MemoryDuplexPair.CreateUnbounded();
+        await using var serverDispose = server; await using var terminalDispose = terminal;
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var serve = DlaAuthorizedCodeServerSession.RunAsync(server, (_, _) => ValueTask.FromResult<DlaAuthorizedPayload?>(
+            new(image, Convert.ToHexString(SHA256.HashData(image)), [1])), Options with { AckTimeoutMs = 200, MaximumRetries = 0 });
+        await Send(terminal, Request(1, 1));
+        await terminal.WriteAsync(new byte[] { XmodemConstants.CrcRequest }, timeout.Token);
+        await ReadExactly(terminal, new byte[1029], timeout.Token);
+        var result = await serve;
+        Assert.True(result.DefinitivelyIncomplete); Assert.Equal(1, result.PacketsAttempted); Assert.Equal(0, result.PacketsAcknowledged);
+        Assert.Equal("timeout", result.LastTransferControl);
+        Assert.Contains("final control: timeout", result.Detail);
     }
 
     private static async Task ReadExactly(IAsyncDuplexTransport peer, Memory<byte> bytes, CancellationToken ct)

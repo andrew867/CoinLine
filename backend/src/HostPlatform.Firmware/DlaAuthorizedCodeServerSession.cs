@@ -15,7 +15,8 @@ public sealed record DlaAuthorizedSessionOptions(TimeSpan SessionTimeout, TimeSp
 
 public sealed record DlaAuthorizedSessionResult(bool RequestReceived, bool AuthorizationMatched, bool TransportCompleted,
     bool ApplicationResponseSeen, bool Success, int RequestedBlockCount, IReadOnlyList<byte> DeliveredBlocks,
-    int PacketsSent, string Detail, IReadOnlyList<DlaWireEvent> Events, int ExpectedPackets, int PacketsAttempted)
+    int PacketsSent, string Detail, IReadOnlyList<DlaWireEvent> Events, int ExpectedPackets, int PacketsAttempted,
+    int PacketsAcknowledged = 0, string? LastTransferControl = null)
 {
     // Counting attempts before writes prevents a partial/failed final write
     // from being mistaken for proof that the full stream was never attempted.
@@ -50,15 +51,23 @@ public static class DlaAuthorizedCodeServerSession
         var ct = deadline.Token;
         var events = new List<DlaWireEvent>();
         bool requestReceived = false, matched = false, transportCompleted = false, responseSeen = false;
-        int requestedCount = 0, packets = 0, expectedPackets = 0, attemptedPackets = 0; byte[] delivered = [];
+        int requestedCount = 0, packets = 0, expectedPackets = 0, attemptedPackets = 0, acknowledgedPackets = 0; byte[] delivered = [];
+        string? lastTransferControl = null;
         void Record(DlaWireEvent item)
         {
             if (item.Direction == "out" && item.Kind == "packet" && item.Packet is { } packet)
                 packets = Math.Max(packets, packet);
+            if (item.Direction == "in" && item.Kind is "handshake_control" or "packet_control" or "eot_control")
+            {
+                lastTransferControl = item.Result;
+                if (item.Kind == "packet_control" && item.Result == "ack" && item.Packet is { } acknowledged)
+                    acknowledgedPackets = Math.Max(acknowledgedPackets, acknowledged);
+            }
             if (events.Count < options.MaximumEvidenceEvents) events.Add(item);
         }
         DlaAuthorizedSessionResult Result(bool success, string detail) => new(requestReceived, matched, transportCompleted,
-            responseSeen, success, requestedCount, delivered, packets, detail, events.ToArray(), expectedPackets, attemptedPackets);
+            responseSeen, success, requestedCount, delivered, packets, detail, events.ToArray(), expectedPackets, attemptedPackets,
+            acknowledgedPackets, lastTransferControl);
 
         try
         {

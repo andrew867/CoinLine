@@ -168,13 +168,18 @@ public sealed class FirmwareConfigurationTransitionsController(HostPlatformDbCon
             if (plan.Version != request.Revision || plan.ActivatedAtUtc != null || plan.CancelledAtUtc != null)
                 return Conflict(new { error = "The transition is not awaiting activation. Reload its status." });
             if (await FirmwareConfigurationTransitionService.HoldSourceTables(db, plan.TerminalId, ct))
-                return Conflict(new { error = "A different live controller version has been observed. Reconcile the installed version before cancelling the configuration plan." });
+                return Conflict(new { error = "Wait for a fresh matching source version report or reconcile the installed version before cancelling the configuration plan." });
+            Guid? cancellationScheduleId = null, sourceObservationId = null;
             if (await db.ScheduledTableDownloads.AnyAsync(row => row.Id == plan.CodeScheduleId && row.StartedAtUtc != null, ct))
-                return Conflict(new { error = "The code schedule has already started. Keep the recovery plan until the installed version and schedule are reconciled." });
+            {
+                var evidence = await FirmwareConfigurationTransitionService.VerifyAbandonedDelivery(db, tables, plan, ct);
+                cancellationScheduleId = evidence.CancellationScheduleId; sourceObservationId = evidence.SourceObservationId;
+            }
             plan.CancelledAtUtc = clock.GetUtcNow().UtcDateTime; plan.Version++;
-            ApiAudit.Write(db, HttpContext, "firmware.configuration", "cancel_transition", plan.Id.ToString(), new { plan.CodeScheduleId }, plan.TerminalId);
+            ApiAudit.Write(db, HttpContext, "firmware.configuration", "cancel_transition", plan.Id.ToString(), new { plan.CodeScheduleId, cancellationScheduleId, sourceObservationId }, plan.TerminalId);
             await db.SaveChangesAsync(ct); await transaction.CommitAsync(ct); return Ok(View(plan));
         }
+        catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
         catch (Exception ex) when (WriteConflict(ex)) { return Conflict(new { error = "The configuration transition changed concurrently." }); }
     }
 

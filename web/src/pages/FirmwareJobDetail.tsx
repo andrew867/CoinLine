@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link, useParams } from 'react-router-dom'
 import { apiGet, apiPost, apiPostRaw } from '../api/client'
+import { firmwareJobStatus } from './firmwareJobStatus'
 
 type Step = {
   id: string
@@ -30,6 +31,9 @@ type Job = {
   incomingAttemptLimit?: number
   incomingAttemptCount?: number
   incomingRetryEligible?: boolean
+  targetVersionObservation?: { partNumber: string; software: string; observedAtUtc: string; nccSessionId: string } | null
+  targetConfigurationAcknowledged?: boolean
+  firmwareUpdateVerified?: boolean
   status: number
   simulationMode: boolean
   liveExecutionConfigured?: boolean
@@ -53,6 +57,17 @@ type CodeTransition = {
   targetControllerSoftware: string
 }
 
+function readIncomingAttempt(safetyStateJson: string) {
+  try {
+    const state = JSON.parse(safetyStateJson)
+    if (!state || state.mode !== 'incoming_code') return null
+    const count = (value: unknown) => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value : null
+    const acknowledged = Array.isArray(state.AcknowledgedBlocks) ? state.AcknowledgedBlocks.length : null
+    return { attempt: count(state.attempt), attempted: count(state.PacketsAttempted), acknowledged: count(state.PacketsAcknowledged),
+      expected: count(state.ExpectedPackets), approvedBlocks: count(state.approvedBlockCount), acknowledgedBlocks: acknowledged }
+  } catch { return null }
+}
+
 export function FirmwareJobDetail() {
   const { id } = useParams<{ id: string }>()
   const [job, setJob] = useState<Job | null>(null)
@@ -73,12 +88,15 @@ export function FirmwareJobDetail() {
   const latestStep = (name: string) => job?.steps.filter(step => step.name === name).sort((a, b) => b.stepIndex - a.stepIndex)[0]
   const codeTransport = latestStep('live_code_transport')
   const codeResponse = latestStep('live_code_application_response')
-  const canSimulate = !!job && [0, 1, 2].includes(job.status)
-  const canApprove = !!job && job.status === 4 && !job.approvedAtUtc
+  const claimedIncoming = !!job?.codeTransitionId && job.status === 3
+  const recordedAttempt = job?.codeTransitionId ? readIncomingAttempt(job.safetyStateJson) : null
+  const canSimulate = !!job && job.simulationMode && [0, 1, 2].includes(job.status)
+  const canChooseSchedule = !!job && !job.simulationMode && [2, 4].includes(job.status) && !job.approvedAtUtc
+  const canApprove = !!job && !job.approvedAtUtc &&
+    (job.status === 4 || (canChooseSchedule && job.status === 2 && !!codeTransitionId))
   const eligibleForExecution = !!job && !job.simulationMode && !!job.approvedAtUtc && job.status === 4 && !liveAttempted && !job.codeTransitionId
   const canExecute = eligibleForExecution && job?.liveExecutionConfigured !== false
   const canCancel = !!job && (![3, 4, 7].includes(job.status) || (job.status === 4 && !!job.codeTransitionId && !liveAttempted))
-  const canChooseSchedule = canApprove && !job?.simulationMode
 
   useEffect(() => {
     setCodeTransitions(null)
@@ -196,7 +214,7 @@ export function FirmwareJobDetail() {
         {job.hardwareValidationNotice}
       </p>
       <p style={{ fontSize: 14 }}>
-        <strong>Simulation mode</strong>: {job.simulationMode ? 'yes' : 'no'} · <strong>Status</strong>: {job.status}
+        <strong>Simulation mode</strong>: {job.simulationMode ? 'yes' : 'no'} · <strong>Status</strong>: {firmwareJobStatus(job)}
       </p>
       <p style={{ fontFamily: 'monospace', fontSize: 12 }}>
         Terminal {job.terminalId} · Package {job.firmwarePackageId}
@@ -211,19 +229,33 @@ export function FirmwareJobDetail() {
           ? ' Waiting for terminal retry.'
           : ' Incoming code server is not listening. Retry approval is retained.')}
       </p>}
-      {job.codeTransitionId && codeTransport && <section aria-label="Code delivery progress">
+      {job.codeTransitionId && (codeTransport || claimedIncoming) && <section aria-label="Code delivery progress">
         <h2 style={{ fontSize: 17 }}>Code delivery progress</h2>
+        {claimedIncoming && <p role="status"><strong>Attempt {job.incomingAttemptCount ?? 'unknown'} claimed.</strong> No result has been recorded for this attempt yet. Do not treat an earlier result as current progress.</p>}
         <dl>
-          <dt>Transport</dt><dd>{codeTransport.succeeded ? 'Completed' : 'Did not complete'}</dd>
-          <dt>Application response</dt><dd>{codeResponse?.succeeded ? 'Observed' : 'Not observed'}</dd>
-          <dt>Terminal activation and service</dt><dd>Separate evidence required. <Link to={`/terminals/${job.terminalId}`}>Review the terminal configuration transition</Link>.</dd>
+          <dt>Transport</dt><dd>{claimedIncoming ? 'Current result pending' : codeTransport?.succeeded ? 'Completed' : 'Did not complete'}</dd>
+          <dt>Application response</dt><dd>{claimedIncoming ? 'Current result pending' : codeResponse?.succeeded ? 'Observed' : 'Not observed'}</dd>
+          <dt>Target version reported over NCC</dt><dd>{job.targetVersionObservation
+            ? <><strong>{job.targetVersionObservation.partNumber} {job.targetVersionObservation.software}</strong>{' '}<Link to={`/ncc-sessions?sessionId=${encodeURIComponent(job.targetVersionObservation.nccSessionId)}`}>View version report</Link></>
+            : 'Not verified'}</dd>
+          <dt>Target configuration</dt><dd>{job.targetConfigurationAcknowledged ? 'Acknowledged' : 'Not verified'}</dd>
+          <dt>Service and persistent restart</dt><dd>Separate terminal evidence required. <Link to={`/terminals/${job.terminalId}`}>Review the terminal configuration transition</Link>.</dd>
         </dl>
+        {recordedAttempt && <div aria-label="Retained attempt evidence">
+          <h3 style={{ fontSize: 15 }}>{claimedIncoming ? 'Previous attempt' : 'Last recorded attempt'}{recordedAttempt.attempt != null && ` ${recordedAttempt.attempt}`}</h3>
+          <dl>
+            {recordedAttempt.expected != null && recordedAttempt.attempted != null && <><dt>Data packets attempted</dt><dd>{recordedAttempt.attempted} of {recordedAttempt.expected}</dd></>}
+            <dt>Data packets acknowledged</dt><dd>{recordedAttempt.acknowledged ?? 'Not captured by this result'}</dd>
+            {recordedAttempt.approvedBlocks != null && recordedAttempt.acknowledgedBlocks != null && <><dt>Cumulative complete records acknowledged</dt><dd>{recordedAttempt.acknowledgedBlocks} of {recordedAttempt.approvedBlocks}</dd></>}
+          </dl>
+        </div>}
+        {job.firmwareUpdateVerified && <p role="status"><strong>Firmware update success (host verification)</strong>: completed transfer, matched target-version report and acknowledged target configuration. This does not certify persistent restart or terminal service.</p>}
       </section>}
 
       <h2 style={{ fontSize: 17 }}>Safety checklist (audit)</h2>
       <p style={{ fontSize: 13, color: '#555' }}>
-        Approval requires passing <code>checksum_registry</code> and <code>compatibility</code> checks, completed simulation,
-        and rollback notes (min 10 chars after simulation completes).
+        Scheduled live approval verifies the registered artifact, source compatibility, reviewed transition and rollback notes.
+        A legacy simulation job retains its separate host checklist.
       </p>
       {checksOk.length > 0 && (
         <p style={{ color: 'crimson' }}>Blocking failed checks — cannot approve until resolved.</p>
@@ -243,10 +275,10 @@ export function FirmwareJobDetail() {
         </ul>
       )}
 
-      <h2 style={{ fontSize: 17 }}>Simulation result (steps)</h2>
+      <h2 style={{ fontSize: 17 }}>Update evidence (steps)</h2>
       {job.steps.length === 0 ? (
         <p role="status" style={{ color: '#666' }}>
-          No steps yet — run simulation to generate the host-side checklist (DLA/XMODEM step stays HARDWARE_VALIDATION_REQUIRED).
+          No steps yet. Choose the reviewed delivery configuration for a live job.
         </p>
       ) : (
         <ol>
@@ -260,14 +292,14 @@ export function FirmwareJobDetail() {
             ))}
         </ol>
       )}
-      {job.safetyStateJson && (
+      {job.safetyStateJson && <details><summary>Retained technical evidence</summary>
         <pre style={{ fontSize: 11, background: '#f6f6f6', padding: 8, overflow: 'auto' }}>{job.safetyStateJson}</pre>
-      )}
+      </details>}
 
       <div style={{ display: 'flex', gap: 12, flexWrap: 'wrap', marginTop: 16 }}>
-        <button type="button" disabled={busy || !canSimulate} onClick={() => void runSimulate()}>
-          Run simulation
-        </button>
+        {job.simulationMode && <button type="button" disabled={busy || !canSimulate} onClick={() => void runSimulate()}>
+          Run legacy simulation
+        </button>}
         {eligibleForExecution ? (
           <button type="button" disabled={busy || !canExecute} onClick={() => void runLive()}>
             Execute live (dual-gated)
@@ -281,7 +313,7 @@ export function FirmwareJobDetail() {
             <label htmlFor="job-code-transition">Delivery configuration</label>
             <select id="job-code-transition" value={codeTransitionId} onChange={e => setCodeTransitionId(e.target.value)}
               disabled={busy || !codeTransitions} style={{ display: 'block', maxWidth: '100%' }}>
-              <option value="">Manual / outbound approval (not a scheduled callback)</option>
+              <option value="">Choose a reviewed scheduled transition</option>
               {codeTransitions?.map(plan => <option key={plan.id} value={plan.id}>
                 {plan.sourceControllerRom} {plan.sourceControllerSoftware} to {plan.targetControllerRom} {plan.targetControllerSoftware}
               </option>)}
@@ -306,7 +338,7 @@ export function FirmwareJobDetail() {
             style={{ width: 420, fontFamily: 'inherit' }}
           />
           <button type="button" disabled={busy || !canApprove} onClick={() => void runApprove()} style={{ display: 'block', marginTop: 6 }}>
-            Approve (after simulation)
+            {job.simulationMode ? 'Approve legacy simulation' : 'Approve live update'}
           </button>
         </div>
         <div>

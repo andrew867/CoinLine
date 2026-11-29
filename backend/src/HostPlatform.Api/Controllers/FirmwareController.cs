@@ -47,7 +47,7 @@ public sealed class FirmwareController(
             incomingCodeServerConfigured = IncomingConfigured(),
             incomingCodeServerListening = incomingState.Listening,
             hardwareValidationNotice = PolicyNotice(
-                "DLA/XMODEM and field flash paths remain HARDWARE_VALIDATION_REQUIRED until certified; simulation-first only. Live execute needs Firmware:AllowLiveFlashing and COINLINE_FIRMWARE_LIVE_DLA_ENABLED.")
+                "DLA/XMODEM and field flash paths remain HARDWARE_VALIDATION_REQUIRED until certified. Live job preparation requires Firmware:AllowLiveFlashing and COINLINE_FIRMWARE_LIVE_DLA_ENABLED.")
         });
     }
 
@@ -549,6 +549,8 @@ public sealed class FirmwareController(
             rollback = new { r.Id, r.BackupNotes, r.RecoveryStepsJson };
         }
 
+        var evidence = await IncomingFirmwareUpdateEvidence.ReadAsync(db, j, ct);
+
         return Ok(new
         {
             j.Id,
@@ -572,6 +574,9 @@ public sealed class FirmwareController(
             rollBackPlan = rollback,
             liveExecutionConfigured = j.CodeTransitionId == null && executionPolicy.AllowLiveFlashing && dlOptions.Value.LiveDlaEnabled && TransportPresentation().Configured,
             incomingCodeServerListening = incomingState.Listening,
+            evidence.TargetVersionObservation,
+            evidence.TargetConfigurationAcknowledged,
+            evidence.FirmwareUpdateVerified,
             hardwareValidationNotice = j.SimulationMode && executionPolicy.AllowLiveFlashing && dlOptions.Value.LiveDlaEnabled
                 ? "This job is a simulation. Live execution must use a separately approved non-simulation job."
                 : PolicyNotice("Live modem flashing disabled unless Firmware:AllowLiveFlashing; see the firmware transport reference.")

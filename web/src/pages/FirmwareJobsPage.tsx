@@ -4,6 +4,7 @@ import { Link } from 'react-router-dom'
 import { apiGet, apiPost } from '../api/client'
 import { FirmwareTransitionReviewPanel } from './FirmwareTransitionReviewPanel'
 import { FirmwareConfigurationTransitionPanel } from './FirmwareConfigurationTransitionPanel'
+import { firmwareJobStatus } from './firmwareJobStatus'
 
 type Row = {
   id: string
@@ -13,6 +14,9 @@ type Row = {
   status: number
   simulationMode: boolean
   approvedAtUtc: string | null
+  codeTransitionId?: string | null
+  incomingAttemptCount?: number
+  incomingRetryEligible?: boolean
 }
 
 type TermOpt = { id: string; displayName: string }
@@ -28,7 +32,6 @@ export function FirmwareJobsPage() {
   const [terminalId, setTerminalId] = useState('')
   const [packageId, setPackageId] = useState('')
   const [policy, setPolicy] = useState<ExecutionPolicy | null>(null)
-  const [prepareLive, setPrepareLive] = useState(false)
   const [artifactOptions, setArtifactOptions] = useState<ArtifactOptions | null>(null)
   const [artifactId, setArtifactId] = useState('')
   const [artifactError, setArtifactError] = useState('')
@@ -69,7 +72,7 @@ export function FirmwareJobsPage() {
     return () => { active = false }
   }, [])
   const allowPreparation = policy?.allowLiveFlashing === true && policy.liveDlaEnabled === true
-  const liveSelected = allowPreparation && prepareLive
+  const liveSelected = allowPreparation
   const eligibleArtifacts = artifactOptions?.id === packageId ? (artifactOptions?.artifacts ?? []).filter(artifact =>
     artifact.payloadPresent === true && artifact.sizeBytes === artifactOptions.artifactSizeBytes &&
     artifact.sha256Hex.toLowerCase() === artifactOptions.artifactChecksumHex.toLowerCase()) : []
@@ -92,16 +95,15 @@ export function FirmwareJobsPage() {
 
   async function startJob(e: FormEvent) {
     e.preventDefault()
-    if (!terminalId || !packageId || starting || (liveSelected && !selectedArtifact)) return
+    if (!terminalId || !packageId || starting || !liveSelected || !selectedArtifact) return
     setJobErr(null)
     setStarting(true)
     try {
       await apiPost<{ id: string }>(`/api/terminals/${terminalId}/firmware-jobs`, {
         firmwarePackageId: packageId,
-        ...(liveSelected && selectedArtifact ? { firmwareArtifactId: selectedArtifact.id } : {}),
-        simulationMode: !liveSelected,
+        firmwareArtifactId: selectedArtifact.id,
+        simulationMode: false,
       })
-      setPrepareLive(false)
       await refresh()
     } catch (ex) {
       setJobErr(ex instanceof Error ? ex.message : 'start failed')
@@ -112,7 +114,7 @@ export function FirmwareJobsPage() {
     <div>
       <h1>Firmware jobs</h1>
       <p style={{ fontSize: 14, color: '#444' }}>
-        Simulation-first orchestration — use job detail to run simulation and operator approval (rollback notes).
+        Prepare a real terminal-initiated update, then approve its reviewed schedule and backup plan.
       </p>
       <FirmwareTransitionReviewPanel phones={terms} />
       <FirmwareConfigurationTransitionPanel phones={terms} />
@@ -162,7 +164,7 @@ export function FirmwareJobsPage() {
               ))}
             </select>
           </label>
-          {allowPreparation && <label><input type="checkbox" checked={liveSelected} disabled={starting} onChange={event => setPrepareLive(event.target.checked)} /> Prepare for live execution after simulation and approval</label>}
+          {!allowPreparation && <p role="status">Live update preparation is disabled by the host policy. Enable the approved live code-server configuration.</p>}
           {liveSelected && <p>This prepares a job only. No terminal contact or code transfer is started.{policy?.incomingCodeServerListening
             ? ' The incoming code server is listening for approved scheduled callbacks.'
             : policy?.liveTransportConfigured === false ? ' Live delivery can be configured separately.' : ''}</p>}
@@ -172,8 +174,8 @@ export function FirmwareJobsPage() {
             </select></label>
             {artifactError ? <p role="alert">{artifactError}</p> : !artifactOptions ? <p role="status">Loading artifacts…</p> : !eligibleArtifacts.length ? <p role="status">No matching stored artifact. <Link to={`/firmware/packages/${packageId}`}>Open package</Link> and upload the primary file first.</p> : <p>Manager verifies the complete artifact again before any transfer.</p>}
           </>}
-          <button type="submit" data-testid="firmware-job-start" disabled={starting || !terminalId || !packageId || (liveSelected && !selectedArtifact)}>
-            {liveSelected ? 'Prepare live-capable job' : 'Queue simulation job'}
+          <button type="submit" data-testid="firmware-job-start" disabled={starting || !terminalId || !packageId || !liveSelected || !selectedArtifact}>
+            Prepare live update
           </button>
         </form>
       </section>
@@ -203,7 +205,7 @@ export function FirmwareJobsPage() {
                 </td>
                 <td style={{ fontFamily: 'monospace', fontSize: 11 }}>{r.terminalId}</td>
                 <td style={{ fontFamily: 'monospace', fontSize: 11 }}>{r.firmwarePackageId}</td>
-                <td>{r.status}</td>
+                <td>{firmwareJobStatus(r)}</td>
                 <td>{r.simulationMode ? 'yes' : 'no'}</td>
               </tr>
             ))}
