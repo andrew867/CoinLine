@@ -133,6 +133,7 @@ The browser workflow uses local deterministic fixtures; no emulator, licensed fi
 | Integrate with the API | [Live API and OpenAPI reference](docs-site/docs/api/openapi.md), [Committed OpenAPI JSON](docs-site/docs/api/openapi/coinline.openapi.json) |
 | Learn what each record does | [Table catalogue and parity audit](docs/program/table-catalog-and-parity-audit.md), [Protocols](docs-site/docs/protocols/dlog.md) |
 | Follow the project | [Changelog](docs-site/docs/release/changelog.md), [Roadmap](docs-site/docs/reference/roadmap.md), [Known limitations](docs-site/docs/reference/known-limitations.md) |
+| Work toward the next alpha | [Development plan](docs/implementation/alpha-release-plan.md), [Specification](docs/implementation/alpha-release-spec.md), [Acceptance test plan](docs/implementation/alpha-release-test-plan.md), [Post-alpha parity plan](docs/implementation/post-alpha-development-plan.md) |
 
 To browse the documentation locally:
 

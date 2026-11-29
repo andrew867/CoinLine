@@ -235,6 +235,7 @@ nav:
       - Known limitations: reference/known-limitations.md
       - Roadmap: reference/roadmap.md
   - Release:
+      - Next alpha roadmap: release/alpha-roadmap.md
       - Public release checklist: release/public-release-checklist.md
       - Versioning: release/versioning.md
       - Changelog: release/changelog.md

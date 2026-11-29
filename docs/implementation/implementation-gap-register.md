@@ -1,5 +1,7 @@
 # CoinLine implementation gap register
 
+**Historical register:** the May 2026 scan below is retained for traceability, not as the present implementation status. See the [alpha release development plan](alpha-release-plan.md), [post-alpha development plan](post-alpha-development-plan.md) and [current parity evidence](../program/parity-verification-matrix.md) for the current sequence and qualification boundaries.
+
 **Last updated:** 2026-05-02 (Pass 1 partial): Added `HostPlatform.Transport`, XMODEM core (`XmodemSender`, `XmodemCodec`, `XmodemPerfectReceiver`), unified `DlXmodemTransportAdapter` (memory-loop simulation + gated `ExecuteLiveTransferAsync`), UART/EEPROM catalogs, modem pacing/state helpers, and env-bound `DlTransport` options in API. **GAP-0001 / GAP-0007 remain open** until worker-backed live job execution, transcript/events APIs, OpenAPI regeneration, and public documentation checks are completed.
 
 **Scan scope:** `coinline/backend`, `coinline/web`, `coinline/docs-site`, `coinline/docs`, `coinline/fixtures`, `coinline/tools`, `coinline/scripts`.
