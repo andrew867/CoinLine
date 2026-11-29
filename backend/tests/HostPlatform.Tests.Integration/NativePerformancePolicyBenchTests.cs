@@ -37,6 +37,22 @@ internal sealed class NativePerformanceEvidenceFact : FactAttribute
     }
 }
 
+internal sealed class NativePerformancePickupFact : FactAttribute
+{
+    internal const string DirectoryVariable = "COINLINE_NATIVE_PERFORMANCE_PICKUP_DIR";
+    internal const string ClockVariable = "COINLINE_NATIVE_PERFORMANCE_PICKUP_CLOCK";
+    internal const string ScheduleVariable = "COINLINE_NATIVE_PERFORMANCE_PICKUP_TIME";
+
+    public NativePerformancePickupFact()
+    {
+        if (new[] { DirectoryVariable, ClockVariable, ScheduleVariable, NativeRoutineScheduleFact.RecordVariable,
+                NativeRoutineScheduleFact.DigestVariable, NativePerformancePolicyFact.WireIdVariable,
+                PostgresIntegrationFact.ConnectionVariable }.Any(variable =>
+                string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(variable))))
+            Skip = "Requires the independently retained native MT32 state and ordinary routine contact on fresh isolated PostgreSQL.";
+    }
+}
+
 [Collection("PostgreSQL integration")]
 public sealed class NativePerformancePolicyBenchTests
 {
@@ -71,6 +87,56 @@ public sealed class NativePerformancePolicyBenchTests
         Assert.Equal(Environment.GetEnvironmentVariable(NativePerformancePolicyFact.WireIdVariable), terminal.TerminalIdHex);
         var observed = await NativePerformanceObservationReader.ReadAsync(db, terminal.Id);
         Assert.Equal(observed.RateRequests, observed.RateResponses);
+    }
+
+    [NativePerformancePickupFact]
+    public async Task Pending_performance_report_is_uploaded_at_an_independent_scheduled_routine_contact()
+    {
+        // This separate discriminator follows the measured autonomous-upload window.
+        // MT32 is not sent again; the native terminal retains its earlier edited state.
+        var source = await File.ReadAllBytesAsync(Environment.GetEnvironmentVariable(NativeRoutineScheduleFact.RecordVariable)!);
+        Assert.Equal(Environment.GetEnvironmentVariable(NativeRoutineScheduleFact.DigestVariable)!.ToLowerInvariant(),
+            TablePayloadHasher.Sha256Hex(source).ToLowerInvariant());
+        Assert.Equal(21, source.Length);
+        Assert.Equal(35, source[0]);
+        var clock = DateTimeOffset.ParseExact(Environment.GetEnvironmentVariable(NativePerformancePickupFact.ClockVariable)!,
+            "yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal);
+        var time = TimeOnly.ParseExact(Environment.GetEnvironmentVariable(NativePerformancePickupFact.ScheduleVariable)!,
+            "HH:mm:ss", CultureInfo.InvariantCulture);
+        Assert.True(TimeOnly.FromDateTime(clock.UtcDateTime) < time);
+        var layout = NativeTableLayouts.Find(35, source)!;
+        Assert.Equal(source, layout.Apply(source, new Dictionary<string, string>()));
+        var edited = layout.Apply(source, new Dictionary<string, string> { ["startTime"] = time.ToString("HH:mm:ss", CultureInfo.InvariantCulture) });
+        var expected = source.ToArray();
+        expected[4] = (byte)time.Hour; expected[5] = (byte)time.Minute; expected[6] = (byte)time.Second;
+        Assert.Equal(expected, edited);
+        Assert.False(source.SequenceEqual(edited));
+        Assert.Equal(edited, layout.Apply(edited, new Dictionary<string, string>()));
+
+        var directory = Environment.GetEnvironmentVariable(NativePerformancePickupFact.DirectoryVariable)!;
+        var wireId = Environment.GetEnvironmentVariable(NativePerformancePolicyFact.WireIdVariable)!;
+        await using var bench = await NativeSelectedTableBench.StartAsync(directory, wireId,
+            FirmwareTableProfiles.GraphicalMultiPay180, "mtr20-multipay-graphical", 35, "Performance routine pickup", new ControlledBenchClock(clock));
+        var beforeRefresh = await bench.CapturePerformanceAsync("before-refresh");
+        var batch = await bench.QueueAsync(edited, 1);
+        bench.Write("ready-pickup.json", new { port = bench.Port, batchId = batch.Id,
+            sha256 = TablePayloadHasher.Sha256Hex(edited), recordNumber = 35 });
+        await bench.ObserveAsync(batch.Id, "pickup", edited, TimeSpan.FromMinutes(24));
+        await bench.WaitForGateAsync("pickup-idle.ready", TimeSpan.FromMinutes(24));
+        // A queued report may arrive during selected refresh rather than at the routine call.
+        // Keep both observations, but still require a genuine routine contact for this trial.
+        var beforeRoutine = await bench.CapturePerformanceAsync("before-routine");
+        var priorContacts = await bench.CaptureRoutineContactsAsync("before-routine");
+        await bench.WaitForGateAsync("pickup-window.ready", TimeSpan.FromMinutes(45));
+        var afterRoutine = await bench.CapturePerformanceAsync("after-routine");
+        var contacts = await bench.CaptureRoutineContactsAsync("after-routine");
+        Assert.Single(contacts.Except(priorContacts));
+        Assert.Empty(beforeRefresh.Reports);
+        Assert.Equal(beforeRoutine.RateRequests, afterRoutine.RateRequests);
+        Assert.Equal(beforeRoutine.RateResponses, afterRoutine.RateResponses);
+        Assert.Contains(afterRoutine.Reports, receipt => receipt.Report.PeriodStart.HasValue && receipt.Report.PeriodEnd.HasValue &&
+            receipt.Report.PeriodEnd.Value >= receipt.Report.PeriodStart.Value && receipt.Report.Groups
+                .SelectMany(group => group.Counters).Any(counter => counter.Label == "Connection attempts" && counter.Value > 0));
     }
 
     [NativePerformancePolicyFact]
