@@ -46,10 +46,26 @@ The device remained normally on-hook across expiry, with no further configuratio
 
 An independent disconnected restart from that actual saved state reported the same date at 07:07. It repeated the restored paid prompt and free-route screenshot pixel-for-pixel, outpulsed the free local destination, retained the exact enabled window twice, left the coin counters unchanged and exited normally. The real isolated PostgreSQL and exact editor tests both passed, with no skips.
 
-Overnight transitions, cover override, other levels, other terminal profiles and physical acceptance remain unqualified.
+## Native level-two coin access and restoration
+
+A separate comparison started from the exact retained disabled record. The local paid control displayed 25 cents, and a single simulated dime reduced the remaining amount to 15 cents. Hangup refunded the dime. The existing editor changed just the restriction level from zero to two, retaining the all-day window and all 20 reserved bytes. The selected revision received MT14, terminal clear, a closed session and **Completed 02**.
+
+| Actual native observation | Disabled reference | Level two | Restart under level two | Disabled restoration |
+| --- | --- | --- | --- | --- |
+| Paid local prompt | $0.25 | Card-only insertion prompt | Same card-only prompt | $0.25, exact reference |
+| After one dime | $0.15 remaining | Unchanged card-only prompt | Unchanged card-only prompt | $0.15, exact reference |
+| Free local route | Previously verified | Complete local outpulse | Complete local outpulse | Complete local outpulse |
+
+The first normal shutdown retained the exact level-two record twice. An independent restart repeated the card-only prompt and no displayed coin credit, without another selected transfer. The terminal then acknowledged a separate byte-exact disabled restoration and returned to the original payment prompt and dime credit. All three free-control screenshots matched exactly. Both native runs exited normally; the final saved record matched the original disabled payload twice and the level-two payload was absent.
+
+The physical coin accounting recorded only the two unrestricted dimes returned on hangup. The restricted dimes did not produce accounted credit or escrow, and nothing was collected. This establishes coin suppression and restoration, not physical coin mechanics, card acceptance, authorization or stored-value behavior. No card was inserted, and no external voice route or answer is claimed. The real isolated PostgreSQL and exact editor tests passed (two passed, none skipped).
+
+Overnight transitions, cover override, levels three and four, other payment methods, other terminal profiles and physical acceptance remain unqualified.
 
 ## Repeating the host bench
 
 The opt-in `NativeServiceRestrictionBenchTests` integration test requires a fresh isolated PostgreSQL database, a new empty evidence directory supplied as `COINLINE_NATIVE_RESTRICTION_RUN_DIR`, and a fictional independent wire identity supplied as `COINLINE_NATIVE_RESTRICTION_WIRE_ID`. The test creates a loopback listener on an available port and writes `ready-enabled.json` with the selected batch and digest. After observing the first acknowledgement, the operator can release the separate disabled batch by placing `disable.ready` in the evidence directory. Set `COINLINE_NATIVE_RESTRICTION_PHASE` to `enabled` or `disabled` for a single-stage bench; the default is `both`. A `stop.ready` file terminates a waiting bench without claiming the unfinished stage. The test does not start an emulator, modify the shared Manager, send media or call an external service. It is skipped in normal CI.
 
 For the independent daily-window comparison, `NativeServiceRestrictionWindowBenchTests` instead uses `COINLINE_NATIVE_RESTRICT_WINDOW_RUN_DIR` and `COINLINE_NATIVE_RESTRICT_WINDOW_WIRE_ID`. Starting from the exact disabled record, wait for the actual terminal's ordinary download prompt before writing `window.json` with integer `hour`, `minute` and `durationMinutes` (four to ten minutes, without crossing midnight), then create `window.ready`. The listener reports the exact selected digest and batch in `ready-window.json`. Measure the terminal's own clock and both paid/free controls before and after expiry. Release `observed.ready` only after the independent observations meet the expected gates. This short bench limit is not an editor restriction; ordinary supported schedules retain their documented duration range.
+
+The level-two comparison uses `NativeServiceRestrictionLevelTwoBenchTests`, `COINLINE_NATIVE_RESTRICT_LEVEL_TWO_RUN_DIR` and `COINLINE_NATIVE_RESTRICT_LEVEL_TWO_WIRE_ID`. The listener writes `ready-level-two.json`. Verify the ordinary disabled reference, selected level-two receipt, actual coin access and independent retained restart before releasing `observed-level-two.ready`. The listener then writes `ready-restored.json` for the exact original record. After the normal restoration and repeated coin and free controls, release `observed-restored.ready`. No card or payment provider is required by this coin-only test.
