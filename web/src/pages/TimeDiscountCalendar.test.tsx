@@ -68,6 +68,15 @@ it('also identifies an enabled partial-day holiday first period as unqualified',
     .toMatchObject({ selection: { period: 1, terminalSelectionUnverified: false } })
 })
 
+it('marks an ordinary Sunday partial-day candidate as unqualified without changing the configured mask', () => {
+  const first = { 'period-4.startHour': '2', 'period-4.endHour': '8', 'period-4.localIndex': '0', 'period-4.localPayment': '1' }
+  expect(evaluate('2026-11-29', '06:30', 'local', 'coin', first)).toMatchObject({ day: 'Sunday', holidaySlots: [], orderConflict: false,
+    selection: { kind: 'matched', period: 1, discountIndex: 0, paymentMask: 1, eligible: true, terminalSelectionUnverified: true } })
+  expect(evaluate('2026-11-29', '08:00', 'local', 'coin', first)).toMatchObject({ selection: { kind: 'none' } })
+  expect(evaluate('2026-11-29', '06:30', 'local', 'coin', { ...first, 'period-4.startHour': '0', 'period-4.endHour': '24' }))
+    .toMatchObject({ selection: { period: 1, terminalSelectionUnverified: false } })
+})
+
 it('does not guess from unavailable, out-of-range, or unsupported imported values', () => {
   expect(evaluate('2026-11-25', '24:00')).toMatchObject({ kind: 'unavailable' })
   expect(evaluate('2026-11-25', '10:00', 'local', 'coin', { 'holiday-9.day': '' })).toMatchObject({ kind: 'unavailable' })

@@ -118,7 +118,10 @@ public sealed class RatingCoinSpareTests
         {
             ["holiday-9.month"] = "4", ["holiday-9.day"] = "31"
         }));
-        Assert.Contains("MT93", Assert.Single(NativeTableSetReview.Build(new Dictionary<int, byte[]> { [152] = edited }).Findings).Message);
+        var findings = NativeTableSetReview.Build(new Dictionary<int, byte[]> { [152] = edited }).Findings;
+        Assert.Equal(2, findings.Count);
+        Assert.Single(findings, item => item.Message.Contains("MT93"));
+        Assert.Single(findings, item => item.Message.Contains("enabled partial-day first discount period"));
     }
 
     private static Dictionary<string, NativeTableField> Fields(NativeTableLayout layout) =>

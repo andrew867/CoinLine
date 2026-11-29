@@ -49,7 +49,7 @@ export function TimeDiscountCalendar({ value, setId, revision }: { value: Discou
               : 'The configured payment or discount reference cannot be interpreted from the current fields.'}</p>
           {preview.selection.terminalSelectionUnverified && <p role="status">{preview.selection.period === 2
             ? 'Period 2 selection is not qualified. A tested graphical holiday schedule did not apply its enabled second-period discount even with ordered daily intervals.'
-            : 'Partial-day holiday selection is not qualified. A tested graphical holiday schedule did not apply its enabled first-period discount either.'} Review the actual target before relying on this candidate.</p>}
+            : 'Partial-day first-period selection is not qualified. Tested graphical Sunday and holiday schedules did not apply the enabled 02:00 to 08:00 first-period discount; their all-day controls did.'} Review the actual target before relying on this candidate.</p>}
           {preview.selection.eligible === true && preview.selection.discountIndex !== null && preview.selection.discountIndex <= 9 &&
             <DiscountCompanionReference setId={setId} revision={revision} index={preview.selection.discountIndex} zone={zone} />}
         </>}
