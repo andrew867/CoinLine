@@ -107,7 +107,7 @@ internal sealed class NativeSelectedTableBench(
         await using var scope = factory.Services.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<HostPlatformDbContext>();
         var tables = scope.ServiceProvider.GetRequiredService<TableDistributionService>();
-        var set = new TableSet { Name = $"Independent {definition.Name} candidate {revision}", TargetFirmwareVersionId = profile.Id };
+        var set = new TableSet { Name = $"Independent {definitions[0].Name} candidate {revision}", TargetFirmwareVersionId = profile.Id };
         db.Add(set);
         await db.SaveChangesAsync();
         var ids = new List<Guid>();
