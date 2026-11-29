@@ -27,6 +27,7 @@ public static class DialedNumberReview
         var later = profile.NativeLayout == NativeTableLayouts.Later;
         var found = new List<DialedNumberFinding>(); var tariffs = new List<DialedTariff>(); var warnings = new List<string>();
         var paidLocalScreeningRates = new HashSet<int>();
+        var paidAreaScreeningRates = new HashSet<int>();
         var reviewed = new List<int>(); var missing = new List<int>(); var unreviewed = new List<int>();
         var usable = new Dictionary<int, (byte[] Raw, NativeTableLayout Layout)>();
         foreach (var number in RelevantRecordNumbers(profile))
@@ -113,6 +114,8 @@ public static class DialedNumberReview
                     warnings.Add($"MT92 {section.Label} is marked free but does not use rate field 255. Review the intended earlier-profile unrated branch.");
                 if (kind == 3 && !free && !carrier && !fallbackOnly && !featureGroupB && rateIndex is { } localRate)
                     paidLocalScreeningRates.Add(localRate);
+                if (later && kind is 4 or 5 && !free && !carrier && !fallbackOnly && !featureGroupB && rateIndex is { } areaRate)
+                    paidAreaScreeningRates.Add(areaRate);
                 found.Add(new(92, $"{section.Label}: {pattern} (+{(wildcards == 15 ? "unlimited" : wildcards.ToString())} wildcard digits)", detail, rateIndex));
             }
             if (matches == 0) warnings.Add("No ordinary numeric screening pattern matched these exact supplied digits. The terminal may normalize digits or use another rule path.");
@@ -142,10 +145,14 @@ public static class DialedNumberReview
             if (regionMatches > 1) warnings.Add("Multiple local-dialing segments contain this area code; lookup precedence is not established.");
             if (usable.TryGetValue(150, out var region))
             {
+                if (Value(26, "npaSetRating") != "true")
+                    warnings.Add("MT26 area-code set-based rating is disabled or not established. These MT150 entries are saved settings, not proof that the phone will use them.");
                 var field = region.Layout.Sections.SelectMany(section => section.Fields).ElementAt(area - 200);
                 var code = Parse(field.Read(region.Raw));
                 var index = code is >= 2 and <= 15 ? code + field.TariffIndexOffset : null;
                 found.Add(new(150, $"Area code {area}", code switch { 0 => "Code 0: ask host", 1 => "Code 1: reject", >= 2 and <= 15 => $"Code {code}: MT73 index {index}", _ => "Unknown code" }, index));
+                if (code is >= 0 and <= 15 && paidAreaScreeningRates.Any(rate => rate != index))
+                    warnings.Add("MT92 matching paid toll screening and MT150 area-code lookup select different rating references or actions. Changing MT150 alone may not change the caller's quote; review the actual terminal route. The effective rule precedence is not established by this review.");
             }
         }
         else warnings.Add("Area/exchange inspection requires a ten-digit NANP number or the same number with a leading 1.");
