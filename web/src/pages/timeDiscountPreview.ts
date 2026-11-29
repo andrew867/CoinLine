@@ -90,7 +90,8 @@ export function previewTimeDiscount(value: DiscountValue, date: string, time: st
     const paymentMask = unsigned(value(`${prefix}Payment`), 3)
     const enabled = paymentMask === null ? null : (paymentMask & (payment === 'coin' ? 1 : 2)) !== 0
     const eligible = enabled === false ? false : enabled === true && discountIndex !== null && discountIndex < 10 ? true : null
-    return { ...result, selection: { kind: 'matched', period: period.number, discountIndex, paymentMask, eligible, terminalSelectionUnverified: period.number === 2 } }
+    const partialHoliday = dayIndex === 3 && (period.window.start !== 0 || period.window.end !== 1440)
+    return { ...result, selection: { kind: 'matched', period: period.number, discountIndex, paymentMask, eligible, terminalSelectionUnverified: period.number === 2 || partialHoliday } }
   }
   return { ...result, selection: { kind: 'none', message: 'No discount period matches this date and time.' } }
 }

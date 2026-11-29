@@ -47,7 +47,9 @@ export function TimeDiscountCalendar({ value, setId, revision }: { value: Discou
           <p>{preview.selection.eligible === true ? 'The configured MT152 payment mask includes this payment and references a discount row.'
             : preview.selection.eligible === false ? 'The configured period does not enable this payment.'
               : 'The configured payment or discount reference cannot be interpreted from the current fields.'}</p>
-          {preview.selection.terminalSelectionUnverified && <p role="status">Period 2 selection is not qualified. A tested graphical holiday schedule did not apply its enabled second-period discount even with ordered daily intervals. Review the actual target before relying on this candidate.</p>}
+          {preview.selection.terminalSelectionUnverified && <p role="status">{preview.selection.period === 2
+            ? 'Period 2 selection is not qualified. A tested graphical holiday schedule did not apply its enabled second-period discount even with ordered daily intervals.'
+            : 'Partial-day holiday selection is not qualified. A tested graphical holiday schedule did not apply its enabled first-period discount either.'} Review the actual target before relying on this candidate.</p>}
           {preview.selection.eligible === true && preview.selection.discountIndex !== null && preview.selection.discountIndex <= 9 &&
             <DiscountCompanionReference setId={setId} revision={revision} index={preview.selection.discountIndex} zone={zone} />}
         </>}
