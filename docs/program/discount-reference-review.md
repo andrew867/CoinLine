@@ -2,14 +2,14 @@
 
 In a later-profile configuration, open MT93 and select one of its ten discount rates. Choose **Review references** before changing a discount. Published and draft configurations can both be reviewed with table-record read permission.
 
-The review distinguishes two ways the terminal selects the same discount:
+The review distinguishes two configured ways to reference the same discount:
 
 | Record | Selection | Displayed reference |
 | --- | --- | --- |
 | MT134, later card acceptance | A one-based embedded discount number. Zero disables it. | Recognized magnetic or stored-value card range position and saved number. |
 | MT152, discount and holiday schedule | A zero-based discount index and a separate zone payment selection. | Day group, period, zone, saved index and coins/cards selection. |
 
-An MT134 number of 10 and an MT152 index of 9 both refer to discount 10. Disabled or empty scheduled periods retain their stored selections where distinguishable from a cleared byte; invalid time windows are shown separately from configured periods. Configured references are not necessarily active for a particular call. Other call rules, overlapping periods, card eligibility and discount settings may affect selection.
+An MT134 number of 10 and an MT152 index of 9 both refer to discount 10. Disabled or empty scheduled periods retain their stored selections where distinguishable from a cleared byte; out-of-range and reversed time windows are shown as unreviewed. Configured references are not necessarily active for a particular call. Other call rules, conflicting period order, card eligibility and discount settings may affect selection.
 
 Only saved records in the selected configuration revision are reviewed. Incompatible or duplicate records are reported separately from missing records. The earlier MT93 layout does not expose the later discount worksheet and does not use this review. The response does not expose card prefixes, validation keys, raw records or other configurations.
 
@@ -43,3 +43,18 @@ A separate selected update began from the exact retained Sunday schedule above. 
 | Unchanged home-national quote | $0.50 | $0.50 | $0.50 |
 
 The holiday period overrides the ordinary Sunday discount on the tested profile. The restored remaining-amount screenshot exactly matched the original discounted observation. The neighbor was unchanged, and the test coins were refunded rather than collected. The exact holiday record and restored reference were each retained after normal exit. An independent disconnected restart from the holiday state repeated the 15-cent remaining amount and 50-cent neighbor pixel-for-pixel on the observed date, with another full dime refund. The actual isolated PostgreSQL and exact editor tests passed (two passed, none skipped). No card or outgoing voice call was involved. This establishes recurring holiday matching for an actual observed date and restoration; it does not establish behavior at the calendar rollover, overlapping or overnight interval transitions, additional-period billing or physical equipment.
+
+## Native second-period controls and preview limitation
+
+Four independent MT152-only records retained the same holiday date, local coin discount reference and base tariff. Each received application acknowledgement, terminal clear, a closed session and **Completed 02**. Each exact edited record remained in saved storage after normal exit. The terminal calendar was the same observed Sunday selected as a recurring holiday. The first period was configured with payment disabled and the second with local coins enabled.
+
+| First period | Second period | Actual observed local clock | Remaining after one dime |
+| --- | --- | --- | ---: |
+| 00:00 to 24:00 | 22:00 to 08:00 | 04:53 | $0.15 |
+| 00:00 to 00:00 | 22:00 to 08:00 | 05:00 | $0.15 |
+| 00:00 to 00:00 | 00:00 to 08:00 | 05:12 | $0.15 |
+| 00:00 to 01:00 | 02:00 to 08:00 | 05:24 | $0.15 |
+
+The normal initial prompt remained 25 cents and the neighboring 50-cent prompt was unchanged in every observation. All dimes were refunded; there was no card, outgoing voice or collection. The predicted 10-cent remainder was not observed. The positive native gates failed and were not released merely because the records had been acknowledged. The last control followed the documented daily ordering constraint, so neither midnight wrapping nor the equal first-period times alone explain the result. The precise reason that the configured second period was not applied remains unqualified.
+
+CoinLine therefore distinguishes configured references from terminal selection. The preview does not assume wrapping for reversed intervals or precedence for conflicting daily ordering. Ordered second-period candidates remain inspectable with an explicit unqualified-selection warning. No imported record is rewritten by this review. Verify the particular target before using a second-period discount for charging.

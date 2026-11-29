@@ -71,7 +71,8 @@ public static class TerminalDiscountReferences
         {
             var start = 21 + period * 8;
             var valid = raw[start] <= 23 && raw[start + 1] <= 59 && raw[start + 2] <= 24 && raw[start + 3] <= 59
-                && (raw[start + 2] != 24 || raw[start + 3] == 0);
+                && (raw[start + 2] != 24 || raw[start + 3] == 0)
+                && raw[start] * 60 + raw[start + 1] <= raw[start + 2] * 60 + raw[start + 3];
             var empty = raw[start] == raw[start + 2] && raw[start + 1] == raw[start + 3];
             for (var zone = 0; zone < 4; zone++)
             {
