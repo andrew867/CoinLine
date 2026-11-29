@@ -60,7 +60,29 @@ The first normal shutdown retained the exact level-two record twice. An independ
 
 The physical coin accounting recorded only the two unrestricted dimes returned on hangup. The restricted dimes did not produce accounted credit or escrow, and nothing was collected. This establishes coin suppression and restoration, not physical coin mechanics, card acceptance, authorization or stored-value behavior. No card was inserted, and no external voice route or answer is claimed. The real isolated PostgreSQL and exact editor tests passed (two passed, none skipped).
 
-Overnight transitions, cover override, levels three and four, other payment methods, other terminal profiles and physical acceptance remain unqualified.
+## Native level-four permitted free key
+
+An independent isolated graphical terminal comparison used one previously verified free Quick Access Key (QAK) at position ten and the exact disabled MT58 reference. The later-profile editor retained the 571-byte MT55 record, changed only the restriction marker on that key, and preserved all other bytes. MT58 level four differed from the disabled 26-byte record by only its restriction byte.
+
+| Selected transfer | SHA-256 | Actual application result |
+| --- | --- | --- |
+| Unmarked MT55 reference | `254f9d168d10a954d0dd6252ee3dcbb9b8830ff3a4b76258d76422d49aa68049` | ACK, terminal clear, Completed 02 |
+| All-day level-four MT58 | `d52e827360f9cadd4db1bdc106949c6c39e0e3f639754cf0f2680239d763e662` | ACK, terminal clear, Completed 02 |
+| One-bit marked MT55 | `f79e68eb12101e5f4c8bbcbafd414c991f693fed19ff7f268e6eaa93aba715ac` | ACK, terminal clear, Completed 02 |
+| Exact unmarked MT55 and disabled MT58 restoration | Original reference digests | Both ACK, terminal clear, Completed 02 |
+
+| Observed native control | Result |
+| --- | --- |
+| Disabled restriction, unmarked key | Complete local destination outpulse |
+| Level four, same unmarked key | No access prompt; zero outgoing digits |
+| Independent restart, level four and unmarked key | Identical denial screenshot; zero outgoing digits |
+| Level four, marked key | One complete local destination outpulse |
+| Independent restart, level four and marked key | One complete local destination outpulse |
+| Exact disabled and unmarked restoration | One complete local destination outpulse |
+
+All observations used the same ordinary keypad position and local-only route. An initial reference attempt was ended before the full destination completed; a subsequent unchanged reference attempt recorded the complete outpulse. The denied controls used the same full observation window as the successful controls. Normally saved state retained the exact unmarked and restricted records, then the marked and restricted records, and finally the original unmarked and disabled records with the edited records absent. Coin counters did not change. No card, coin, external voice route or answer was involved. The exact editor comparison and actual isolated PostgreSQL/native selected-transfer gate both passed, two tests, no failures or skips.
+
+This qualifies the marked free QAK behavior on the tested graphical terminal, not the separate marked screening or graphical choice controls, marked paid routes, level three, overnight transitions, cover override, other terminal profiles or physical equipment.
 
 ## Repeating the host bench
 
@@ -69,3 +91,5 @@ The opt-in `NativeServiceRestrictionBenchTests` integration test requires a fres
 For the independent daily-window comparison, `NativeServiceRestrictionWindowBenchTests` instead uses `COINLINE_NATIVE_RESTRICT_WINDOW_RUN_DIR` and `COINLINE_NATIVE_RESTRICT_WINDOW_WIRE_ID`. Starting from the exact disabled record, wait for the actual terminal's ordinary download prompt before writing `window.json` with integer `hour`, `minute` and `durationMinutes` (four to ten minutes, without crossing midnight), then create `window.ready`. The listener reports the exact selected digest and batch in `ready-window.json`. Measure the terminal's own clock and both paid/free controls before and after expiry. Release `observed.ready` only after the independent observations meet the expected gates. This short bench limit is not an editor restriction; ordinary supported schedules retain their documented duration range.
 
 The level-two comparison uses `NativeServiceRestrictionLevelTwoBenchTests`, `COINLINE_NATIVE_RESTRICT_LEVEL_TWO_RUN_DIR` and `COINLINE_NATIVE_RESTRICT_LEVEL_TWO_WIRE_ID`. The listener writes `ready-level-two.json`. Verify the ordinary disabled reference, selected level-two receipt, actual coin access and independent retained restart before releasing `observed-level-two.ready`. The listener then writes `ready-restored.json` for the exact original record. After the normal restoration and repeated coin and free controls, release `observed-restored.ready`. No card or payment provider is required by this coin-only test.
+
+The level-four comparison uses `NativeServiceRestrictionLevelFourBenchTests`, `COINLINE_NATIVE_RESTRICT_LEVEL_FOUR_RUN_DIR` and `COINLINE_NATIVE_RESTRICT_LEVEL_FOUR_WIRE_ID`. Follow `ready-reference.json`, `ready-restricted.json`, `ready-marked.json` and `ready-restored.json` in sequence. Independently verify the exact reference, denial and retained denial, marked free route and retained marked route, and final restoration before releasing the corresponding `observed-reference.ready`, `observed-restricted.ready`, `observed-marked.ready` and `observed-restored.ready` gates. Never release a positive gate for an unobserved behavior. The last batch contains the two original records only.
