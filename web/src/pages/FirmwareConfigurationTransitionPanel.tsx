@@ -55,7 +55,7 @@ export function FirmwareConfigurationTransitionPanel({ phones }: { phones: Phone
   async function change(plan: Plan, action: 'activate' | 'cancel' | 'recover') {
     if (!window.confirm(action === 'activate' ? 'Activate the reviewed target configuration and queue its full download?' :
       action === 'recover' ? 'Restore the retained source configuration and queue its full download? This does not change terminal software.' :
-        'Cancel this configuration plan? The separate code schedule will not be cancelled.')) return
+        'Cancel this configuration plan? A delivered code schedule requires its own acknowledged cancellation and a fresh matching source report.')) return
     setBusy(true); setError('')
     try {
       const response = await apiPostRaw(`${path}/${plan.id}/${action}`, { confirm: true, revision: plan.revision })
@@ -73,6 +73,7 @@ export function FirmwareConfigurationTransitionPanel({ phones }: { phones: Phone
   return <section aria-label="Staged firmware configuration transitions" style={{ border: '1px solid #ddd', borderRadius: 8, padding: 16, marginBottom: 20 }}>
     <h2 style={{ marginTop: 0 }}>Staged configuration activation</h2>
     <p>Retain the installed assignment while preparing a published target configuration. Activation requires an acknowledged code schedule and a later matched controller-version report. This does not deliver code or certify an upgrade.</p>
+    <p>To abandon a delivered schedule after a cancelled approval or confirmed incomplete transfer, first revoke any remaining repeat approval, deliver the exact disabled MT94 and wait for a fresh matched source-version report. Then cancel the unactivated plan.</p>
     {!open ? <button type="button" onClick={() => { setOpen(true); selectPhone(phones[0]?.id ?? '') }}>Manage configuration transitions</button> : <>
       <label>Transition phone<select value={phoneId} disabled={busy} onChange={event => selectPhone(event.target.value)}>
         <option value="">Choose phone</option>{phones.map(phone => <option key={phone.id} value={phone.id}>{phone.displayName}</option>)}

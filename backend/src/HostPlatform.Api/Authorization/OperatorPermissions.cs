@@ -127,7 +127,7 @@ public static class OperatorPermissions
         Screen("uploads", "Uploads", ("Uploads", R, "List Get"), ("Uploads", A, "Create Ingest"),
             ("Uploads", U, "Reprocess OperatorReview"), ("Terminals", A, "RequestCdrUpload"));
         Screen("cashbox", "Cashbox accounting", ("TerminalCashbox", R, "Get Options"), ("TerminalCashbox", A, "InitializeEmpty InitializeDefault"));
-        Screen("ncc-sessions", "Phone sessions", ("NccSessions", R, "List Get Capture UploadObservations"), ("NccSessions", U, "Close Archive"));
+        Screen("ncc-sessions", "Phone sessions", ("NccSessions", R, "List Get Capture UploadObservations FirmwareUpdateObservations"), ("NccSessions", U, "Close Archive"));
         Screen("message-log", "Message log", ("Dlog", R, "MessageTypes CorrelationPairs MessagesLegacy Transactions TransactionById TransactionPayload Decode"),
             ("Dlog", A, "Ingest"), ("Dlog", U, "Replay"), ("Terminals", R, "DlogForTerminal"));
         Screen("frame-captures", "Frame captures", ("NccFrameCaptures", R, "List Get"),
@@ -152,10 +152,10 @@ public static class OperatorPermissions
             ("Craft", A, "StartSession EnqueueCommand"), ("Craft", U, "EndSession SimulateCommand ExecuteLiveCommand CancelCommand"));
         Screen("firmware-registry", "Firmware registry",
             ("Firmware", R, "Packages TableProfiles FirmwareVersions PackageDetail Targets"),
-            ("Firmware", A, "CreateFirmwareVersion CreatePackage AddArtifact AddCompatibilityRule CreateTarget"),
+            ("Firmware", A, "CreateFirmwareVersion CreatePackage AddArtifact UploadPrimaryArtifact AddCompatibilityRule CreateTarget"),
             ("Firmware", U, "PreviewFirmwareTableProfile SetFirmwareTableProfile"));
         Screen("firmware-jobs", "Firmware jobs",
-            ("Firmware", R, "ExecutionPolicy ListJobs Job TransitionReview PreviewAccessStaging PreviewScreeningStaging"), ("Terminals", A, "StartFirmwareJob"),
+            ("Firmware", R, "ExecutionPolicy ListJobs Job CodeTransitions TransitionReview PreviewAccessStaging PreviewScreeningStaging"), ("Terminals", A, "StartFirmwareJob"),
             ("Firmware", U, "SimulateJob ExecuteLiveJob ApproveJob CancelJob"), ("Tables", U, "QueueFirmwareCancellation"),
             ("FirmwareConfigurationTransitions", R, "Options List Preview"), ("FirmwareConfigurationTransitions", U, "Stage Activate Cancel Recover"));
         Screen("hardware-validation", "Hardware validation",

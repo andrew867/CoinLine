@@ -5,6 +5,7 @@ test('explains the status-only upload and unavailable cashbox restore without as
   if (!baseURL) throw new Error('The console fixture needs a local base URL.')
   const origin = new URL(baseURL).origin, token = 'fixture-upload-observer', id = 'fixture-ncc-contact'
   const consoleErrors: string[] = []
+  let updateObservationRead = false
   page.on('console', message => { if (message.type() === 'error') consoleErrors.push(message.text()) })
   await page.route('**/*', async route => {
     const request = route.request(), url = new URL(request.url())
@@ -23,6 +24,10 @@ test('explains the status-only upload and unavailable cashbox restore without as
       callUploadFrames: [{ sequence: 11, parsed: true, endsDialogue: true, records: [
         { messageType: 10, byteCount: 11 }, { messageType: 60, byteCount: 28 }, { messageType: 13, byteCount: 1 }] }] } })
     if (url.pathname === `/api/ncc/sessions/${id}` && url.searchParams.get('clockOnly') === 'true') return route.fulfill({ json: { clockOffers: [] } })
+    if (url.pathname === `/api/ncc/sessions/${id}/firmware-update-observations`) {
+      updateObservationRead = true
+      return route.fulfill({ json: { observations: [] } })
+    }
     return route.fulfill({ status: 404 })
   })
   await signIn(page); await page.goto(`/ncc-sessions?sessionId=${id}`)
@@ -35,6 +40,8 @@ test('explains the status-only upload and unavailable cashbox restore without as
   await expect(section.getByText('End of data (MT13), 1 byte')).toBeVisible()
   await expect(section.getByText(/not a statement about records remaining in terminal storage/)).toBeVisible()
   await expect(page.getByText(/No retained clock offer for this session/)).toBeVisible()
+  await expect.poll(() => updateObservationRead).toBe(true)
+  await expect(page.getByRole('region', { name: 'Firmware update observations' })).toHaveCount(0)
   expect(consoleErrors).toEqual([])
   await section.screenshot({ path: test.info().outputPath('upload-observations.png') })
 })
