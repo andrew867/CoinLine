@@ -46,6 +46,13 @@ public static class NativeTableSetReview
                 else if (slot.Accepted)
                     findings.Add(new(50, $"Coin slot {slot.Number} accepts coins and needs an enabled validator window and a positive value."));
             }
+            foreach (var denomination in coins.Where(slot => slot.ValueMinorUnits > 0).GroupBy(slot => slot.ValueMinorUnits!.Value))
+            {
+                var enabled = denomination.Where(slot => slot.ValidatorWindowEnabled && slot.Accepted).Select(slot => slot.Number).ToArray();
+                var disabled = denomination.Where(slot => !slot.ValidatorWindowEnabled || !slot.Accepted).Select(slot => slot.Number).ToArray();
+                if (enabled.Length > 0 && disabled.Length > 0)
+                    findings.Add(new(50, $"The {denomination.Key}-cent denomination still has enabled acceptance in slot(s) {string.Join(", ", enabled)} despite inactive slot(s) {string.Join(", ", disabled)}. Review all same-value validator windows and acceptance settings if you intend to disable the entire denomination."));
+            }
             if (features?[1] is 2 or 3 && coinSlots == 0)
                 findings.Add(new(50, "The selected operating type accepts coins and this record enables no payable coin slots."));
         }
