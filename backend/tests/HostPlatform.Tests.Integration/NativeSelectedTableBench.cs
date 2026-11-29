@@ -6,7 +6,6 @@ using HostPlatform.Domain;
 using HostPlatform.Infrastructure.Persistence;
 using HostPlatform.Infrastructure.Tables;
 using HostPlatform.Infrastructure.Uploads;
-using HostPlatform.Protocols.Dlog;
 using HostPlatform.Protocols.Ncc;
 using HostPlatform.Protocols.Tables;
 using Microsoft.AspNetCore.Hosting;
@@ -214,6 +213,16 @@ internal sealed class NativeSelectedTableBench(
             row.IdempotencyKey.StartsWith(TerminalUploads.CallDetailPrefix)).Select(row => row.Id).OrderBy(id => id).ToArrayAsync();
         Write(label + "-call-detail-count.json", new { count = ids.Length });
         return ids;
+    }
+
+    internal async Task<Guid[]> CaptureRoutineContactsAsync(string label)
+    {
+        await using var scope = factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<HostPlatformDbContext>();
+        var observation = await NativeRoutineObservationReader.ReadAsync(db, terminal.Id, terminal.TerminalIdHex);
+        Write(label + "-routine-observation.json", new { count = observation.ContactIds.Length,
+            contacts = observation.Contacts, clockOffers = observation.ClockOffers });
+        return observation.ContactIds;
     }
 
     internal void Write(string name, object data)
