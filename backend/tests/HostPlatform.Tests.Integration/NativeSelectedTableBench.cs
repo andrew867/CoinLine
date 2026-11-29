@@ -1,11 +1,13 @@
 using System.Net;
 using System.Net.Sockets;
+using System.Buffers.Binary;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using HostPlatform.Domain;
 using HostPlatform.Infrastructure.Persistence;
 using HostPlatform.Infrastructure.Tables;
 using HostPlatform.Infrastructure.Uploads;
+using HostPlatform.Protocols.Dlog;
 using HostPlatform.Protocols.Ncc;
 using HostPlatform.Protocols.Tables;
 using Microsoft.AspNetCore.Hosting;
@@ -81,6 +83,70 @@ internal sealed class NativeSelectedTableBench(
         await db.SaveChangesAsync();
         Assert.Single(batch.Items);
         return batch;
+    }
+
+    internal async Task<Guid> ConfigureInternationalFallbackQuoteAsync(string[] exactAlternatives)
+    {
+        // This test bench never places voice calls. Limit the independent rate
+        // plan to the exact same fictional keypad destination, with/without its
+        // access prefix, not an entire country or a national catch-all.
+        Assert.Equal(new[] { "011447700900123", "447700900123" }, exactAlternatives);
+        await using var scope = factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<HostPlatformDbContext>();
+        var customerId = await db.Terminals.Where(row => row.Id == terminal.Id).Select(row => row.Site!.CustomerId).SingleAsync();
+        Assert.False(await db.RatePlans.AnyAsync());
+        var plan = new RatePlan { CustomerId = customerId, Name = "Independent exact international quote", Mode = RatingMode.RealTimeRated };
+        var version = new RatePlanVersion { RatePlanId = plan.Id, VersionNumber = 1,
+            Status = RatePlanVersionStatus.Published, PublishedAtUtc = DateTime.UtcNow };
+        db.AddRange(plan, version);
+        foreach (var exact in exactAlternatives)
+            db.Add(new RateRule { RatePlanVersionId = version.Id, Priority = 1000, MatchKind = RateRuleMatchKind.Exact,
+                Pattern = exact, Outcome = RateRuleOutcome.Rated, PricingMode = CallPricingMode.FirstAndFollowingMinutes,
+                InitialChargeUsd = 0.90m, RatePerMinuteUsd = 0.30m });
+        await db.SaveChangesAsync();
+        plan.PublishedVersionId = version.Id;
+        await db.SaveChangesAsync();
+        return version.Id;
+    }
+
+    internal async Task<Guid[]> CaptureRateContactIdsAsync(string label)
+    {
+        await using var scope = factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<HostPlatformDbContext>();
+        var ids = await db.CallRecords.AsNoTracking().Where(row => row.TerminalId == terminal.Id && row.Mode == RatingMode.RealTimeRated)
+            .Select(row => row.Id).ToArrayAsync();
+        Write(label + "-rate-count.json", new { count = ids.Length });
+        return ids;
+    }
+
+    internal async Task VerifyNewInternationalRateAsync(Guid[] earlier, Guid version, string[] exactAlternatives)
+    {
+        await using var scope = factory.Services.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<HostPlatformDbContext>();
+        var records = await db.CallRecords.AsNoTracking().Include(row => row.Results)
+            .Where(row => row.TerminalId == terminal.Id && row.Mode == RatingMode.RealTimeRated && !earlier.Contains(row.Id)).ToListAsync();
+        var call = Assert.Single(records);
+        Assert.Contains(call.DialedDigits, exactAlternatives);
+        Assert.Equal(version, call.AppliedRatePlanVersionId);
+        var result = Assert.Single(call.Results);
+        Assert.Equal(RatingDecisionKind.Allowed, result.DecisionKind);
+        Assert.Equal(0.90m, result.Amount);
+        Assert.Equal(DlogRateWire.RequestLength, call.RequestRaw.Length);
+        Assert.True(DlogRateWire.TryParseRequest(call.RequestRaw, out var request));
+        Assert.True(request.International);
+        Assert.Equal(call.DialedDigits, request.DialedDigits);
+        var expected = DlogRateWire.EncodeResponse(DlogRateWire.QuoteFromPricing(0.90m, 0.30m, false, request.CallType));
+        Assert.Equal(expected, call.ResponseRaw);
+        var responseAudits = await db.AuditEvents.AsNoTracking().CountAsync(row => row.TerminalId == terminal.Id &&
+            row.Category == "ncc" && row.Action == "rate_response");
+        Assert.Equal(earlier.Length + 1, responseAudits);
+        // Keep only non-identifying, decoded rate evidence, not raw NCC frames.
+        Write("actual-international-rate.json", new { count = records.Count, international = request.International,
+            rateInfo = call.ResponseRaw[1], firstPeriod = BinaryPrimitives.ReadUInt16LittleEndian(call.ResponseRaw.AsSpan(2)),
+            firstCents = BinaryPrimitives.ReadUInt16LittleEndian(call.ResponseRaw.AsSpan(4)),
+            nextPeriod = BinaryPrimitives.ReadUInt16LittleEndian(call.ResponseRaw.AsSpan(14)),
+            nextCents = BinaryPrimitives.ReadUInt16LittleEndian(call.ResponseRaw.AsSpan(16)),
+            result.Amount, decision = result.DecisionKind.ToString(), responseAudits });
     }
 
     internal async Task ObserveAsync(Guid batchId, string label, byte[] expected, TimeSpan? observationTimeout = null)
