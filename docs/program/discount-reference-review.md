@@ -31,3 +31,15 @@ An independently retained 95-byte MT152 record matched the reviewed reference ex
 The changed remaining amount is consistent with the configured 20-cent local charge after coin payment selection. The initial payment prompt did not change. The unchanged neighbor screenshots were pixel-identical. No card was inserted, no outgoing voice call occurred, and neither comparison collected a coin. The exact edited schedule and synthetic discount reference remained in saved storage after normal exit. An independent disconnected restart on the same observed Sunday repeated the initial 25-cent prompt, 10-cent remaining amount after a dime, unchanged 50-cent neighbor and full refund. Both the remaining-amount and neighbor screenshots exactly matched the prior edited observations, and the edited schedule was retained. The isolated PostgreSQL integration and exact editor test passed (two passed, none skipped).
 
 These results establish the observed coins-only Sunday schedule selection and the initial-period payment adjustment on the tested graphical profile. They do not establish actual connected-call collection, additional-period discounts, card application behavior, other days, holiday or overnight transitions, or physical equipment acceptance.
+
+## Native recurring holiday selection and restoration
+
+A separate selected update began from the exact retained Sunday schedule above. The actual terminal calendar was November 29, a Sunday. One existing November holiday changed from day 11 to day 29. Only that one date byte changed; the ordinary Sunday all-day coin discount, the all-day holiday period with payment disabled, the linked charge percentage and all other settings stayed intact. The selected holiday record and subsequent exact restoration each received application acknowledgement, terminal clear, closed session and **Completed 02**.
+
+| Actual observation on the same calendar date | Ordinary Sunday reference | Date selected as holiday | Original record restored |
+| --- | ---: | ---: | ---: |
+| Initial local prompt | $0.25 | $0.25 | $0.25 |
+| Remaining after the same dime | $0.10 | $0.15 | $0.10 |
+| Unchanged home-national quote | $0.50 | $0.50 | $0.50 |
+
+The holiday period overrides the ordinary Sunday discount on the tested profile. The restored remaining-amount screenshot exactly matched the original discounted observation. The neighbor was unchanged, and the test coins were refunded rather than collected. The exact holiday record and restored reference were each retained after normal exit. An independent disconnected restart from the holiday state repeated the 15-cent remaining amount and 50-cent neighbor pixel-for-pixel on the observed date, with another full dime refund. The actual isolated PostgreSQL and exact editor tests passed (two passed, none skipped). No card or outgoing voice call was involved. This establishes recurring holiday matching for an actual observed date and restoration; it does not establish behavior at the calendar rollover, overlapping or overnight interval transitions, additional-period billing or physical equipment.
