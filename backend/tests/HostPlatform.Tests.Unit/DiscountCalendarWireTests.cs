@@ -88,4 +88,23 @@ public sealed class DiscountCalendarWireTests
         Assert.DoesNotContain(Review(allDay), item => item.Message.Contains("partial-day first discount period"));
         Assert.Equal(0x90, allDay[73]);
     }
+
+    [Fact]
+    public void Partial_ordinary_Sunday_has_the_same_advisory_and_preserves_every_other_byte()
+    {
+        var record = NewRecord();
+        record[15] = 11; record[16] = 11;
+        record[55] = 24; record[57] = 0x10; record[94] = 0x57;
+        var original = record.ToArray();
+        Assert.DoesNotContain(Review(record), item => item.Message.Contains("partial-day first discount period"));
+        var layout = NativeTableLayouts.Find(152, record)!;
+        var edited = layout.Apply(record, new Dictionary<string, string> { ["period-4.startHour"] = "2", ["period-4.endHour"] = "8" });
+        var expected = original.ToArray(); expected[53] = 2; expected[55] = 8;
+        Assert.Equal(expected, edited);
+        var warning = Assert.Single(Review(edited), item => item.Message.Contains("partial-day first discount period"));
+        Assert.Contains("Sunday", warning.Message);
+        Assert.Contains("their all-day controls did", warning.Message);
+        Assert.Equal(edited, layout.Apply(edited, new Dictionary<string, string>()));
+        Assert.Equal(original, record);
+    }
 }
