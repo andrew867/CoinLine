@@ -32,8 +32,24 @@ A subsequent isolated native run restarted from the normally saved restricted st
 
 The opt-in test runner encountered a file-sharing error while replacing its progress snapshot. The staged snapshot already recorded the completed acknowledgement and terminal clear. A separate read-only query of the retained PostgreSQL database independently confirmed the exact disabled record digest, completed batch, successful application ACK, closed session and one terminal clear. The evidence writer now retries brief sharing failures with a fixed bound. The native run is not described as a successful xUnit execution; the independent database and panel observations establish the restoration behavior.
 
-Timed expiry, overnight transitions, cover override, levels 2 through 4, other terminal profiles and physical acceptance remain unqualified.
+## Native daily-window selection and expiry
+
+An independent comparison began with the normally saved disabled MT58 above. The exact disabled record was retained twice, and the same ordinary local control displayed the original 25-cent prompt. The operator selected a level-one restriction from 06:59 for six minutes through the existing native editor, preserving all 20 reserved bytes. The original selected one-record batch received its application acknowledgement, terminal clear, a closed session and **Completed 02**. The terminal accepted an ordinary clock offer and resumed closed service.
+
+| Native observation | Actual measured terminal clock | Paid local control | Free local control |
+| --- | --- | --- | --- |
+| Disabled reference | Before selected transfer | $0.25 prompt | Prior verified free route |
+| Inside selected window | 07:02:23 to 07:02:45 | No access to that number | Calling, complete local outpulse |
+| After configured 07:05 expiry | 07:05:42 and later | $0.25 prompt, pixel-identical reference | Calling, complete local outpulse |
+
+The device remained normally on-hook across expiry, with no further configuration transfer or restart between the active and expired observations. The free-control screenshots matched exactly. The final saved record matched the selected 26-byte payload twice, with the disabled record absent. No payment was inserted, the physical coin counters were unchanged and the native process exited normally. No external voice route or answer is claimed. These observations bracket the change in access, not the precise instant at which the terminal reevaluated the window.
+
+An independent disconnected restart from that actual saved state reported the same date at 07:07. It repeated the restored paid prompt and free-route screenshot pixel-for-pixel, outpulsed the free local destination, retained the exact enabled window twice, left the coin counters unchanged and exited normally. The real isolated PostgreSQL and exact editor tests both passed, with no skips.
+
+Overnight transitions, cover override, other levels, other terminal profiles and physical acceptance remain unqualified.
 
 ## Repeating the host bench
 
 The opt-in `NativeServiceRestrictionBenchTests` integration test requires a fresh isolated PostgreSQL database, a new empty evidence directory supplied as `COINLINE_NATIVE_RESTRICTION_RUN_DIR`, and a fictional independent wire identity supplied as `COINLINE_NATIVE_RESTRICTION_WIRE_ID`. The test creates a loopback listener on an available port and writes `ready-enabled.json` with the selected batch and digest. After observing the first acknowledgement, the operator can release the separate disabled batch by placing `disable.ready` in the evidence directory. Set `COINLINE_NATIVE_RESTRICTION_PHASE` to `enabled` or `disabled` for a single-stage bench; the default is `both`. A `stop.ready` file terminates a waiting bench without claiming the unfinished stage. The test does not start an emulator, modify the shared Manager, send media or call an external service. It is skipped in normal CI.
+
+For the independent daily-window comparison, `NativeServiceRestrictionWindowBenchTests` instead uses `COINLINE_NATIVE_RESTRICT_WINDOW_RUN_DIR` and `COINLINE_NATIVE_RESTRICT_WINDOW_WIRE_ID`. Starting from the exact disabled record, wait for the actual terminal's ordinary download prompt before writing `window.json` with integer `hour`, `minute` and `durationMinutes` (four to ten minutes, without crossing midnight), then create `window.ready`. The listener reports the exact selected digest and batch in `ready-window.json`. Measure the terminal's own clock and both paid/free controls before and after expiry. Release `observed.ready` only after the independent observations meet the expected gates. This short bench limit is not an editor restriction; ordinary supported schedules retain their documented duration range.
