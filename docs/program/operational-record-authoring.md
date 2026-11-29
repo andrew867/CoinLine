@@ -26,3 +26,27 @@ For ordinary paid service, review the payment class of broad destination rules a
 Creating an operational record does not register a terminal, assign a set, publish it or initiate a download. A structurally valid record does not demonstrate workable call timing, payment behavior or modem supervision. Review the actual site configuration and dependencies before publication and retain separate terminal acknowledgement and behavior evidence.
 
 Isolated PostgreSQL tests created all five records for both supported target profiles and matched independent byte expectations. Unchanged modem, installation and numbering saves retained their revisions and digests; edited answer-removal, retry and response payment settings changed only the intended bytes. Earlier spare positions and protected values remained independent. The typed response did not disclose protected values, and creation rejected credentials mixed into ordinary settings. No assignments or download batches were created. Browser tests verified reviewed named settings, explicit switch and blank-digit choices, profile isolation, required values, failed-create recovery, separate protected input, complete graph and formatting decisions, and read-only access. These are host-side authoring and encoding results, not new terminal acknowledgement or behavior evidence.
+
+## Native MT30 inactivity timing qualification
+
+An independently installed graphical Multi-pay terminal received the complete reviewed 68-byte MT30 with a caller inactivity timeout of 3,000 ticks (30 seconds). An unchanged editor save retained every byte. A second selected revision changed only the two-byte inactivity field at offset 11 to 1,000 ticks (10 seconds); the other 66 bytes remained identical.
+
+| Revision | Exact stored SHA-256 | Native application and panel |
+| --- | --- | --- |
+| 30-second baseline | `e0b1cff16a09fc20cc24781a5fafa1b1003b7f391ca317ee26eb849f0bd7cf5f` | MT14 ACK, terminal clear, closed session, Completed 02 |
+| 10-second revision | `9d70a81627bde7f63e24129a05d8c79011353ec034d9251e4389bfe93963865b` | MT14 ACK, terminal clear, closed session, Completed 02 |
+
+Both original selected batches contained MT30 only. After each receipt, the same actual receiver and no-input sequence was exercised. Snapshot timing was calculated from recorded panel frame events at 60 frames per emulated second, relative to the physical receiver-lift event, not wall-clock run duration.
+
+| Emulated time after lift | 30-second baseline | 10-second revision | Disconnected restart of 10-second revision |
+| --- | --- | --- | --- |
+| 8.6 seconds | Ordinary caller prompt or hint | Ordinary caller hint | Ordinary caller hint |
+| 13.7 seconds | Ordinary caller entry prompt | Please hang up and start again | Please hang up and start again |
+| 25.8 seconds | Ordinary caller hint | Hang-up prompt already reached | Hang-up prompt already reached |
+| 32.9 seconds | Please hang up and start again | Hang-up prompt already reached | Hang-up prompt already reached |
+
+The observed change brackets the baseline transition between 25.8 and 32.9 seconds and the edited transition between 8.6 and 13.7 seconds. The screenshots at 8.6 and 13.7 seconds were byte-identical between the edited run and the independent disconnected restart. These are observation brackets, not measurements of the exact transition instant. No number or payment was entered, no voice call was placed, and the terminal returned to normal idle and exited normally.
+
+To repeat the host bench, supply fresh isolated PostgreSQL and an empty `COINLINE_NATIVE_INTERFACE_RUN_DIR`, an independent fictional `COINLINE_NATIVE_INTERFACE_WIRE_ID`, the complete reviewed baseline in `COINLINE_NATIVE_INTERFACE_RECORD`, and its independent `COINLINE_NATIVE_INTERFACE_SHA256`. The opt-in `NativeInterfaceTimingBenchTests` creates the baseline and the one-word edit through the existing codec. Place `edit.ready` in its evidence directory after actual baseline observation to queue the separate edited revision. The optional `COINLINE_NATIVE_INTERFACE_PHASE` selects one or both stages. Both the isolated real receipt observer and independent byte-preservation test passed; actual panel timing was separately inspected.
+
+This qualifies the inactivity timer on the tested graphical profile. Other prompt and scroll timers, other terminal profiles, and physical equipment remain separate acceptance requirements.
