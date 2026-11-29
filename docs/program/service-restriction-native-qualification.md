@@ -82,7 +82,31 @@ An independent isolated graphical terminal comparison used one previously verifi
 
 All observations used the same ordinary keypad position and local-only route. An initial reference attempt was ended before the full destination completed; a subsequent unchanged reference attempt recorded the complete outpulse. The denied controls used the same full observation window as the successful controls. Normally saved state retained the exact unmarked and restricted records, then the marked and restricted records, and finally the original unmarked and disabled records with the edited records absent. Coin counters did not change. No card, coin, external voice route or answer was involved. The exact editor comparison and actual isolated PostgreSQL/native selected-transfer gate both passed, two tests, no failures or skips.
 
-This qualifies the marked free QAK behavior on the tested graphical terminal, not the separate marked screening or graphical choice controls, marked paid routes, level three, overnight transitions, cover override, other terminal profiles or physical equipment.
+This qualifies the marked free QAK behavior on the tested graphical terminal.
+
+## Native level-four permitted free screening route
+
+A separate comparison tested the ordinary manually dialed route rather than the quick-access key. It started from the normally saved, unmarked 3,061-byte MT92 record and disabled MT58 reference. The typed editor changed only the configurable restriction bit in screening position 74. An unchanged save and removal of that bit reproduce the original bytes. A synthetic reserved-field regression additionally retained unrelated bits and spare data.
+
+| Selected transfer | SHA-256 | Actual application result |
+| --- | --- | --- |
+| Original screening MT92 | `e32a68b888a8833ce5b2f5e0ab8f485ebadcafd5f29b04ab214acb2fda651dec` | ACK, terminal clear, Completed 02 |
+| All-day level-four MT58 | `d52e827360f9cadd4db1bdc106949c6c39e0e3f639754cf0f2680239d763e662` | ACK, terminal clear, Completed 02 |
+| One-bit marked MT92 | `09b1eebc4cf57454439382b07c119ed7278f0b328fbf0c5f10e92c41e7427922` | ACK, terminal clear, Completed 02 |
+| Exact original MT92 and disabled MT58 restoration | Original reference digests | Both ACK, terminal clear, Completed 02 |
+
+| Actual manual keypad control | Result |
+| --- | --- |
+| Unmarked under disabled restriction | Complete local destination outpulse |
+| Unmarked under level four | No access prompt, zero outgoing digits |
+| Independent retained restart, unmarked under level four | Identical denial screenshot, zero outgoing digits |
+| Marked under level four | Complete local destination outpulse |
+| Independent retained restart, marked under level four | Complete local destination outpulse |
+| Original unmarked and disabled restoration | Complete local destination outpulse |
+
+All three native runs exited normally. The exact retained screening and restriction records were verified after each run, with original and edited alternatives absent where expected. Coin counters remained unchanged. No payment, external route, answer or physical hardware is claimed. The real isolated PostgreSQL/native and reserved-field editor tests passed, two tests with zero failures and zero skips.
+
+The tested level-four free screening and QAK routes are qualified separately. Graphical choice controls, marked paid routes, level three, overnight transitions, cover override, other terminal profiles and physical equipment remain unqualified.
 
 ## Repeating the host bench
 
@@ -93,3 +117,4 @@ For the independent daily-window comparison, `NativeServiceRestrictionWindowBenc
 The level-two comparison uses `NativeServiceRestrictionLevelTwoBenchTests`, `COINLINE_NATIVE_RESTRICT_LEVEL_TWO_RUN_DIR` and `COINLINE_NATIVE_RESTRICT_LEVEL_TWO_WIRE_ID`. The listener writes `ready-level-two.json`. Verify the ordinary disabled reference, selected level-two receipt, actual coin access and independent retained restart before releasing `observed-level-two.ready`. The listener then writes `ready-restored.json` for the exact original record. After the normal restoration and repeated coin and free controls, release `observed-restored.ready`. No card or payment provider is required by this coin-only test.
 
 The level-four comparison uses `NativeServiceRestrictionLevelFourBenchTests`, `COINLINE_NATIVE_RESTRICT_LEVEL_FOUR_RUN_DIR` and `COINLINE_NATIVE_RESTRICT_LEVEL_FOUR_WIRE_ID`. Follow `ready-reference.json`, `ready-restricted.json`, `ready-marked.json` and `ready-restored.json` in sequence. Independently verify the exact reference, denial and retained denial, marked free route and retained marked route, and final restoration before releasing the corresponding `observed-reference.ready`, `observed-restricted.ready`, `observed-marked.ready` and `observed-restored.ready` gates. Never release a positive gate for an unobserved behavior. The last batch contains the two original records only.
+The ordinary screening comparison uses `NativeServiceRestrictionScreeningBenchTests`, `COINLINE_NATIVE_RESTRICT_SCREENING_RUN_DIR`, `COINLINE_NATIVE_RESTRICT_SCREENING_WIRE_ID` and `COINLINE_NATIVE_RESTRICT_SCREENING_REFERENCE`. The reference path must contain the reviewed synthetic 3,061-byte MT92 record matching the recorded digest, not a live or customer table. The separate synthetic editor regression does not require this file. Use the same four ready and observed gates as the key comparison, but manually enter the local-only destination; the final selected restore contains MT92 and MT58. Only release a gate after the corresponding actual behavior and retained-state observations.
