@@ -50,3 +50,20 @@ The observed change brackets the baseline transition between 25.8 and 32.9 secon
 To repeat the host bench, supply fresh isolated PostgreSQL and an empty `COINLINE_NATIVE_INTERFACE_RUN_DIR`, an independent fictional `COINLINE_NATIVE_INTERFACE_WIRE_ID`, the complete reviewed baseline in `COINLINE_NATIVE_INTERFACE_RECORD`, and its independent `COINLINE_NATIVE_INTERFACE_SHA256`. The opt-in `NativeInterfaceTimingBenchTests` creates the baseline and the one-word edit through the existing codec. Place `edit.ready` in its evidence directory after actual baseline observation to queue the separate edited revision. The optional `COINLINE_NATIVE_INTERFACE_PHASE` selects one or both stages. Both the isolated real receipt observer and independent byte-preservation test passed; actual panel timing was separately inspected.
 
 This qualifies the inactivity timer on the tested graphical profile. Other prompt and scroll timers, other terminal profiles, and physical equipment remain separate acceptance requirements.
+
+## Native MT33 modem line-seizure timing qualification
+
+The later packed editor opened an exact known retained 36-byte MT33. An unchanged save preserved every byte. The selected edit changed only the little-endian line-seizure delay word at offset 2, from 10 to 200 ten-millisecond ticks (0.10 to 2.00 seconds). The other 34 bytes were unchanged, including all detector settings, carrier-loss configuration and reserved fields.
+
+Three separate selected MT33-only batches were acknowledged and cleared normally: the unchanged reference, the edited transition, and an unchanged repeat of the edited record. Each displayed **Completed 02**. The transition call started under the already active reference setting; the subsequent call started under the edited setting. Both used the same ordinary Craft force-download sequence and isolated management route.
+
+| Observed native timing | Transition call, prior reference active | Repeat call, edited setting active |
+| --- | ---: | ---: |
+| Relay seizure timestamp (emulated seconds) | 116.909584 | 179.230904 |
+| First dial-tone detector read (emulated seconds) | 117.034467 | 181.292467 |
+| Relay to detector read | 0.124883 s | 2.061563 s |
+| Management TCP connection | 120.456467 | 184.703467 |
+
+The observed delay increased by 1.936680 seconds, consistent with the 1.90-second programmed change plus normal detector polling. Each observation was extracted from the unique connected native call in a marked physical control window; the host test required ordered timestamps and a real connection, rather than treating the settings value as a measurement. The real selected-batch and timing assertions passed, along with the two focused encoder and evidence-parser checks (three passed, none skipped).
+
+After normal closed service and exit, the exact edited MT33 digest `7bb009f4ff3b4220322275ffb218ea7097620df4f5a1efa70ab091bd8c453c78` was present and the original digest was absent. No outgoing voice or payment occurred. A later local maintenance attempt was still in progress at exit; it was not counted as one of the three completed selected sessions. An independent disconnected warm start returned to normal service, retained the same exact bytes and showed a 2.019550-second relay-to-detector read in a local management attempt. This restart did not establish another successful management connection. This qualifies the tested line-seizure delay and persistence, not all MT33 detector settings or physical modem timing.
