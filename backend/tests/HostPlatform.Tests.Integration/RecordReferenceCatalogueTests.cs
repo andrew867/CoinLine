@@ -57,7 +57,7 @@ public sealed class RecordReferenceCatalogueTests(ApiFixture factory)
         Assert.Equal("User interface parameters", rows[30].GetProperty("name").GetString());
         Assert.Equal("native_editor", rows[92].GetProperty("kind").GetString());
         Assert.Contains("free screening rule", rows[92].GetProperty("behaviorObservation").GetString());
-        Assert.Equal(JsonValueKind.Null, rows[133].GetProperty("behaviorObservation").ValueKind);
+        Assert.Contains("mixed-panel free choice", rows[133].GetProperty("behaviorObservation").GetString());
         Assert.Contains(rows[92].GetProperty("layouts").EnumerateArray(), row => row.GetProperty("length").GetInt32() == 3401);
         Assert.Contains(rows[92].GetProperty("layouts").EnumerateArray(), row => row.GetProperty("length").GetInt32() == 3061);
         foreach (var number in new[] { 26,30,31,33,62 })
@@ -90,7 +90,7 @@ public sealed class RecordReferenceCatalogueTests(ApiFixture factory)
             profile.GetProperty("profileId").GetString() == graphical.Id && profile.GetProperty("terminalAcknowledged").GetBoolean())));
         Assert.Contains("Sixteen downloaded bitmap frames", Profile(131, graphical.Id).GetProperty("behaviorObservation").GetString());
         Assert.Contains("disabled record restored the paid prompt", Profile(58, graphical.Id).GetProperty("behaviorObservation").GetString());
-        Assert.Equal(JsonValueKind.Null, Profile(133, graphical.Id).GetProperty("behaviorObservation").ValueKind);
+        Assert.Contains("one-bit marked choice permitted", Profile(133, graphical.Id).GetProperty("behaviorObservation").GetString());
         Assert.Contains("No image data was transferred", Profile(94, graphical.Id).GetProperty("behaviorObservation").GetString());
         Assert.True(Profile(94, graphical.Id).GetProperty("terminalAcknowledged").GetBoolean());
         Assert.True(Profile(58, graphical.Id).GetProperty("terminalAcknowledged").GetBoolean());
@@ -98,6 +98,19 @@ public sealed class RecordReferenceCatalogueTests(ApiFixture factory)
         Assert.Contains("Both edited collection records", Profile(34, FirmwareTableProfiles.MultiPay200).GetProperty("behaviorObservation").GetString());
         Assert.Contains("130 emulated seconds", Profile(73, FirmwareTableProfiles.MultiPay200).GetProperty("behaviorObservation").GetString());
         Assert.Contains("711 and 811", Profile(73, graphical.Id).GetProperty("behaviorObservation").GetString());
+        foreach (var number in new[] { 27, 28, 55 })
+            Assert.True(Profile(number, FirmwareTableProfiles.MultiPay200).GetProperty("terminalAcknowledged").GetBoolean());
+        Assert.Contains("off-hook row", Profile(27, FirmwareTableProfiles.MultiPay200).GetProperty("behaviorObservation").GetString());
+        Assert.Contains("acute accent", Profile(29, FirmwareTableProfiles.MultiPay200).GetProperty("behaviorObservation").GetString());
+        Assert.Contains("did not outpulse", Profile(55, FirmwareTableProfiles.MultiPay200).GetProperty("behaviorObservation").GetString());
+        foreach (var (number, phrase) in new[] { (30, "30 to 10 seconds"), (33, "0.125 to 2.062 seconds"),
+            (34, "one genuine uploaded record"), (35, "one actual matched MT8"), (50, "dime credit returned after restart"),
+            (55, "marked key permitted"), (58, "same-day timed window"), (85, "off-hook row"), (86, "off-hook row"),
+            (92, "one-bit marked route"), (139, "both quotes stayed 25 cents"), (150, "edited record was withheld"),
+            (151, "$0.75 to $0.45"), (152, "did not select the configured discount") })
+            Assert.Contains(phrase, Profile(number, graphical.Id).GetProperty("behaviorObservation").GetString());
+        Assert.Equal(JsonValueKind.Null, Profile(58, FirmwareTableProfiles.LaterMultiPay180).GetProperty("behaviorObservation").ValueKind);
+        Assert.Equal(JsonValueKind.Null, Profile(55, FirmwareTableProfiles.LaterMultiPay180).GetProperty("behaviorObservation").ValueKind);
         var importOnly = rows.Values.SelectMany(record => record.GetProperty("layouts").EnumerateArray()
             .Where(layout => !layout.GetProperty("draftTemplateAvailable").GetBoolean() && !layout.GetProperty("explicitAuthoringAvailable").GetBoolean())
             .Select(layout => (record.GetProperty("number").GetInt32(), layout.GetProperty("length").GetInt32())))
