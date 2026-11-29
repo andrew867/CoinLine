@@ -15,7 +15,7 @@ The **CoinLine Payphone Management Platform** is an enterprise service and opera
 | Rating quote / authorize (MVP) | `IMPLEMENTED` — not full production tariff parity without customer UAT |
 | Cards ledger API | `IMPLEMENTED` — **`SIMULATION ONLY`** defaults until your PCI program enables live scope |
 | Craft command simulation | `IMPLEMENTED` — live transport requires **field validation** with supported hardware |
-| Firmware registry + jobs | `IMPLEMENTED` — live programming paths are **gated** / simulation-first |
+| Firmware registry + jobs | Registered artifacts, reviewed transitions and approved incoming code delivery; independent device qualification required |
 
 ## First links
 

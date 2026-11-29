@@ -85,7 +85,8 @@ public static partial class NativeTableLayouts
                 Toggle("idleNavigation", "Allow on-hook and off-hook navigation", 3, 8),
                 Toggle("connectedNavigation", "Allow navigation during connected calls", 3, 16),
                 ScreenLink("offHookScreen", "Off-hook entry screen", 4), ScreenLink("connectedScreen", "Connected-call screen", 5),
-                Field("offHookDuration", "Off-hook display duration (seconds)", 6),
+                Field("offHookDuration", "Off-hook display duration (seconds)", 6,
+                    help: "Time to retain the current on-hook screen after pickup, before starting the off-hook loop."),
                 .. SpareFlags("spare.control", "Graphical control", 3, 0xE0),
                 SpareByte("spare.byte1", "Header spare byte", 7)])
         };

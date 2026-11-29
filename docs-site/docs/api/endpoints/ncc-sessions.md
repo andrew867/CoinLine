@@ -7,7 +7,10 @@
 | GET | `/api/ncc/sessions` | List NCC sessions |
 | GET | `/api/ncc/sessions/{id}` | Inspect a session and its received frames |
 | GET | `/api/ncc/sessions/{id}/upload-observations` | Inspect recognized call-upload record boundaries without payloads |
+| GET | `/api/ncc/sessions/{id}/firmware-update-observations` | Inspect actual matched target-version reports correlated with approved incoming update results |
 | GET | `/api/ncc/sessions/{id}/capture` | Download a redacted Wireshark capture |
+
+The firmware update observation contains only the correlated job ID, reported controller part and software, observation timestamp, and target configuration and host verification flags. It is attached to the exact matched NCC session containing the target version report, not to a fabricated alarm. A completed code transport or an unacknowledged target configuration does not establish host update success; persistent restart and service remain separate observations.
 
 On **NCC sessions**, use **Download redacted capture** for the session you want to inspect. The PCAPNG file retains the session frame order, UTC timestamps, direction, available NCC control bytes, and on-wire lengths. Its packet comments show these fields in Wireshark. Each packet contains at most the control byte. Terminal identifiers, correlation IDs, CRCs and all application payload bytes are omitted.
 
