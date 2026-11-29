@@ -36,9 +36,7 @@ function windowAt(value: DiscountValue, index: number): Window | null {
 }
 
 function contains(window: Window, minute: number) {
-  if (window.start === window.end) return false
-  return window.start < window.end ? minute >= window.start && minute < window.end
-    : minute >= window.start || minute < window.end
+  return window.start < window.end && minute >= window.start && minute < window.end
 }
 
 function overlaps(first: Window | null, second: Window | null) {
@@ -51,13 +49,13 @@ export function formatDiscountWindow(window: Window | null) {
   if (window === null) return 'Invalid or unavailable time'
   const format = (minute: number) => `${String(Math.floor(minute / 60)).padStart(2, '0')}:${String(minute % 60).padStart(2, '0')}`
   const text = `${format(window.start)} to ${format(window.end)}`
-  return `${text}${window.start === window.end ? ' (inactive)' : window.start > window.end ? ' (overnight)' : ''}`
+  return `${text}${window.start === window.end ? ' (inactive)' : window.start > window.end ? ' (reversed; unqualified)' : ''}`
 }
 
 type Preview = { kind: 'unavailable'; message: string } | {
-  kind: 'calendar'; day: Day; holidaySlots: number[]; invalidHolidaySlots: number[]; periods: [DiscountPeriod, DiscountPeriod]; overlap: boolean;
+  kind: 'calendar'; day: Day; holidaySlots: number[]; invalidHolidaySlots: number[]; periods: [DiscountPeriod, DiscountPeriod]; overlap: boolean; orderConflict: boolean;
   selection: { kind: 'none' | 'unavailable'; message: string } | {
-    kind: 'matched'; period: 1 | 2; discountIndex: number | null; paymentMask: number | null; eligible: boolean | null
+    kind: 'matched'; period: 1 | 2; discountIndex: number | null; paymentMask: number | null; eligible: boolean | null; terminalSelectionUnverified: boolean
   }
 }
 
@@ -76,17 +74,23 @@ export function previewTimeDiscount(value: DiscountValue, date: string, time: st
   const dayIndex = holidaySlots.length > 0 ? 3 : calendar.weekday === 0 ? 2 : calendar.weekday === 6 ? 1 : 0
   const first = windowAt(value, dayIndex * 2), second = windowAt(value, dayIndex * 2 + 1)
   const periods: [DiscountPeriod, DiscountPeriod] = [{ number: 1, window: first }, { number: 2, window: second }]
-  const result = { kind: 'calendar' as const, day: days[dayIndex], holidaySlots, invalidHolidaySlots, periods, overlap: overlaps(first, second) }
-  // Selection is by time first. A payment mismatch does not advance to period 2.
+  const orderConflict = first !== null && second !== null && first.start < first.end && second.start < second.end && second.start <= first.end
+  const result = { kind: 'calendar' as const, day: days[dayIndex], holidaySlots, invalidHolidaySlots, periods, overlap: overlaps(first, second), orderConflict }
+  const invalid = periods.find(period => !period.window)
+  if (invalid) return { ...result, selection: { kind: 'unavailable', message: `Period ${invalid.number} has an invalid or unavailable time; review it before interpreting this preview.` } }
+  const reversed = periods.find(period => period.window && period.window.start > period.window.end)
+  if (reversed) return { ...result, selection: { kind: 'unavailable', message: `Period ${reversed.number} ends before it starts. Overnight selection is not qualified; the stored times are preserved.` } }
+  if (orderConflict) return { ...result, selection: { kind: 'unavailable', message: 'The two active periods are not in the documented order. Period 2 must start after period 1 ends; terminal selection is not established.' } }
+  // Identify a configured same-day candidate. This is not a terminal rate prediction.
   for (const period of periods) {
-    if (!period.window) return { ...result, selection: { kind: 'unavailable', message: `Period ${period.number} has an invalid or unavailable time; review it before interpreting this preview.` } }
+    if (!period.window) continue
     if (!contains(period.window, minute)) continue
     const prefix = `period-${dayIndex * 2 + period.number - 1}.${zone}`
     const discountIndex = unsigned(value(`${prefix}Index`), 15)
     const paymentMask = unsigned(value(`${prefix}Payment`), 3)
     const enabled = paymentMask === null ? null : (paymentMask & (payment === 'coin' ? 1 : 2)) !== 0
     const eligible = enabled === false ? false : enabled === true && discountIndex !== null && discountIndex < 10 ? true : null
-    return { ...result, selection: { kind: 'matched', period: period.number, discountIndex, paymentMask, eligible } }
+    return { ...result, selection: { kind: 'matched', period: period.number, discountIndex, paymentMask, eligible, terminalSelectionUnverified: period.number === 2 } }
   }
   return { ...result, selection: { kind: 'none', message: 'No discount period matches this date and time.' } }
 }
