@@ -62,7 +62,18 @@ The observed change brackets the baseline transition between 25.8 and 32.9 secon
 
 To repeat the host bench, supply fresh isolated PostgreSQL and an empty `COINLINE_NATIVE_INTERFACE_RUN_DIR`, an independent fictional `COINLINE_NATIVE_INTERFACE_WIRE_ID`, the complete reviewed baseline in `COINLINE_NATIVE_INTERFACE_RECORD`, and its independent `COINLINE_NATIVE_INTERFACE_SHA256`. The opt-in `NativeInterfaceTimingBenchTests` creates the baseline and the one-word edit through the existing codec. Place `edit.ready` in its evidence directory after actual baseline observation to queue the separate edited revision. The optional `COINLINE_NATIVE_INTERFACE_PHASE` selects one or both stages. Both the isolated real receipt observer and independent byte-preservation test passed; actual panel timing was separately inspected.
 
-This qualifies the inactivity timer on the tested graphical profile. Other prompt and scroll timers, other terminal profiles, and physical equipment remain separate acceptance requirements.
+An independent earlier two-line Multi-pay comparison used the same complete 68-byte candidate as a selected reference, not as assumed evidence of matching behavior. The reference, single-word 10-second edit and exact original 30-second restoration all received individual application acknowledgements, terminal clear, closed sessions and Completed 02 on the terminal. The receiver was lifted without entering digits or inserting payment. Each observation used the same recorded frame offsets at 60 frames per emulated second.
+
+| Earlier terminal observation | 8.6 s | 13.7 s | 25.8 s | 32.9 s |
+| --- | --- | --- | --- | --- |
+| Selected 30-second reference | Card insertion hint | Caller prompt | Card insertion hint | Hang-up prompt |
+| Selected 10-second edit | Card insertion hint | Hang-up prompt | Hang-up prompt | Hang-up state |
+| Disconnected restart with edit | Card insertion hint | Hang-up prompt | Hang-up prompt | Hang-up state |
+| Exact selected 30-second restoration | Card insertion hint | Caller prompt | Card insertion hint | Hang-up prompt |
+
+The decisive native images at 8.6 and 13.7 seconds were byte-identical between the edited and disconnected restart observations. The 25.8 and 32.9-second images were byte-identical between the reference and restoration observations. The no-input runs returned the handset normally, sent no outgoing voice digits, and ended successfully. The exact 68-byte retained record was not independently located in the saved memory; retention here means observed behavior after restart, not a byte-for-byte memory readback. The focused PostgreSQL/native and packing tests passed without skips.
+
+This qualifies the inactivity timer on the two independently tested earlier and graphical Multi-pay profiles. Other prompt and scroll timers, other terminal profiles, and physical equipment remain separate acceptance requirements.
 
 ## Native MT33 modem line-seizure timing qualification
 

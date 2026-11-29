@@ -101,10 +101,12 @@ public sealed class RecordReferenceCatalogueTests(ApiFixture factory)
         Assert.Contains("Both edited collection records", Profile(34, FirmwareTableProfiles.MultiPay200).GetProperty("behaviorObservation").GetString());
         Assert.Contains("130 emulated seconds", Profile(73, FirmwareTableProfiles.MultiPay200).GetProperty("behaviorObservation").GetString());
         Assert.Contains("711 and 811", Profile(73, graphical.Id).GetProperty("behaviorObservation").GetString());
-        foreach (var number in new[] { 27, 28, 55 })
+        foreach (var number in new[] { 27, 28, 30, 55 })
             Assert.True(Profile(number, FirmwareTableProfiles.MultiPay200).GetProperty("terminalAcknowledged").GetBoolean());
         Assert.Contains("off-hook row", Profile(27, FirmwareTableProfiles.MultiPay200).GetProperty("behaviorObservation").GetString());
         Assert.Contains("acute accent", Profile(29, FirmwareTableProfiles.MultiPay200).GetProperty("behaviorObservation").GetString());
+        Assert.Contains("returned to the original bracket on restoration", Profile(30, FirmwareTableProfiles.MultiPay200).GetProperty("behaviorObservation").GetString());
+        Assert.Equal(JsonValueKind.Null, Profile(30, FirmwareTableProfiles.LaterMultiPay180).GetProperty("behaviorObservation").ValueKind);
         Assert.Contains("did not outpulse", Profile(55, FirmwareTableProfiles.MultiPay200).GetProperty("behaviorObservation").GetString());
         Assert.Contains("same local quote stayed $0.25", Profile(62, FirmwareTableProfiles.MultiPay200).GetProperty("behaviorObservation").GetString());
         Assert.Equal(JsonValueKind.Null, Profile(62, FirmwareTableProfiles.GraphicalMultiPay180).GetProperty("behaviorObservation").ValueKind);
