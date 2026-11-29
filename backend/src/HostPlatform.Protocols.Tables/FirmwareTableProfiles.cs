@@ -37,7 +37,7 @@ public static class FirmwareTableProfiles
                 [33] = 36, [34] = 19, [35] = 21, [50] = 105, [55] = 571, [58] = 26,
                 [62] = 353, [68] = 72, [73] = 1192, [92] = 3401, [93] = 225,
                 [101] = 403, [102] = 403, [103] = 403, [104] = 403, [105] = 403, [106] = 403, [107] = 403
-            }), new HashSet<int> { 21, 22, 23, 26, 27, 28, 29, 31, 34, 35, 50, 55, 62, 73, 92, 93, 101 },
+            }), new HashSet<int> { 21, 22, 23, 26, 27, 28, 29, 30, 31, 34, 35, 50, 55, 62, 73, 92, 93, 101 },
             false, new HashSet<int>()),
         new(LaterMultiPay180, "MTR 2.x Multi-pay, 180-entry, double-compressed LCD",
             NativeTableLayouts.Later, LaterCatalogue(),
