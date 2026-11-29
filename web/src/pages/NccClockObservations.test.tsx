@@ -17,6 +17,7 @@ it('opens a retained session and shows the exact original and retransmitted cale
       { sequence: 3, offeredClockUtc: '2026-11-26T07:44:27Z', retransmission: false },
       { sequence: 5, offeredClockUtc: '2026-11-26T07:44:27Z', retransmission: true },
     ] } as never
+    if (path === '/api/ncc/sessions/fixture-session/firmware-update-observations') return { observations: [] } as never
     throw new Error('Unexpected request')
   })
   render(<MemoryRouter initialEntries={['/ncc-sessions']}><NccSessionsPage /></MemoryRouter>)
