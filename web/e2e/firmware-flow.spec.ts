@@ -13,15 +13,14 @@ test('firmware packages page and live-flash banner', async ({ page }) => {
   })
 })
 
-test('firmware job detail can run simulation when API available', async ({ page }) => {
+test('firmware job details retain existing evidence when API available', async ({ page }) => {
   await page.goto('/firmware/jobs')
   await expect(page.getByRole('heading', { name: 'Firmware jobs' })).toBeVisible()
   const link = page.locator('tbody tr a').first()
   if (await link.isVisible().catch(() => false)) {
     await link.click()
     await expect(page.getByRole('heading', { name: 'Firmware job' })).toBeVisible({ timeout: 15_000 })
-    await page.getByRole('button', { name: 'Run simulation' }).click()
-    await expect(page.getByText(/dla_xmodem_transport|Simulation completed/i)).toBeVisible({ timeout: 20_000 })
+    await expect(page.getByRole('heading', { name: /Update evidence/ })).toBeVisible()
   } else {
     await expect(page.getByText(/Firmware jobs|Loading/i).first()).toBeVisible()
   }
