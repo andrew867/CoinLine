@@ -12,9 +12,12 @@ afterEach(() => { cleanup(); vi.resetAllMocks(); consoleSession.clear() })
 it('shows independent screening, tariffs and missing records, and discards stale results', async () => {
   vi.mocked(apiFetch).mockResolvedValueOnce(new Response(JSON.stringify({ setRevision: 2, profile: 'Later packed', review: {
     supported: true, reason: null, findings: [{ tableNumber: 92, entry: 'Screening rule 1', interpretation: 'Free flag clear', rateIndex: 1 },
+      { tableNumber: 139, entry: 'Local exchange', interpretation: 'Configured MT73 index 2', rateIndex: 2 },
       { tableNumber: 150, entry: 'Area code', interpretation: 'Code 1: reject', rateIndex: null }],
-    tariffs: [{ index: 1, classification: 'Fixed local charge', initialSeconds: -1, initialCents: 25, additionalSeconds: 0, additionalCents: 0 }],
-    reviewedRecords: [92, 150], missingRecords: [62], unreviewedRecords: [26], warnings: ['Multiple screening candidates match.'],
+    tariffs: [{ index: 1, classification: 'Fixed local charge', initialSeconds: -1, initialCents: 25, additionalSeconds: 0, additionalCents: 0 },
+      { index: 2, classification: 'Local measured service', initialSeconds: 60, initialCents: 5, additionalSeconds: 60, additionalCents: 5 }],
+    reviewedRecords: [92, 139, 150], missingRecords: [62], unreviewedRecords: [26], warnings: ['Multiple screening candidates match.',
+      "MT92 matching paid local screening and MT139 exchange lookup refer to different MT73 rates. Changing the exchange alone may not change the caller's quote; verify the actual terminal route."],
   } })))
   const view = render(<MemoryRouter><DialedNumberReview setId="test-set" recordRevision="92:1" /></MemoryRouter>)
   fireEvent.click(screen.getByText('Review a dialed number across saved tables'))
@@ -25,6 +28,7 @@ it('shows independent screening, tariffs and missing records, and discards stale
   expect(screen.getByText('25 cents / unlimited')).toBeVisible()
   expect(screen.getByText('Code 1: reject')).toBeVisible()
   expect(screen.getByText(/Missing: MT62/)).toBeVisible()
+  expect(screen.getByText(/Changing the exchange alone may not change the caller's quote/)).toBeVisible()
   expect(apiFetch).toHaveBeenCalledWith('/api/tables/sets/test-set/dialed-number-review', expect.objectContaining({ method: 'POST', body: '{"digits":"3335550123"}' }))
   view.rerender(<MemoryRouter><DialedNumberReview setId="test-set" recordRevision="92:2" /></MemoryRouter>)
   await waitFor(() => expect(screen.queryByText('Fixed local charge')).not.toBeInTheDocument())

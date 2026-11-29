@@ -5,6 +5,27 @@ namespace HostPlatform.Tests.Unit;
 public sealed class DialedNumberReviewTests
 {
     [Fact]
+    public void Different_paid_local_screening_and_exchange_rates_warn_without_claiming_precedence()
+    {
+        var profile = FirmwareTableProfiles.Find(FirmwareTableProfiles.GraphicalMultiPay180)!;
+        var records = new Dictionary<int, byte[]> { [92] = New(profile, 92), [139] = New(profile, 139) };
+        Edit(92, new() { ["rule-0.pattern"] = "709", ["rule-0.wildcards"] = "7",
+            ["rule-0.classification"] = "3", ["rule-0.payment"] = "3", ["rule-0.rate"] = "1" });
+        Edit(139, new() { ["areaCode"] = "709", ["exchange-88.3"] = "2", ["exchange-89.0"] = "1" });
+        var differing = DialedNumberReview.Review(profile, "7095550123", records);
+        Assert.Contains(differing.Findings, row => row.TableNumber == 92 && row.RateIndex == 1);
+        Assert.Contains(differing.Findings, row => row.TableNumber == 139 && row.RateIndex == 2);
+        Assert.Contains(differing.Warnings, warning => warning.Contains("different MT73 rates"));
+        var same = DialedNumberReview.Review(profile, "7095560123", records);
+        Assert.DoesNotContain(same.Warnings, warning => warning.Contains("different MT73 rates"));
+        Edit(92, new() { ["rule-0.free"] = "true" });
+        Assert.DoesNotContain(DialedNumberReview.Review(profile, "7095550123", records).Warnings,
+            warning => warning.Contains("different MT73 rates"));
+
+        void Edit(int number, Dictionary<string, string> fields) => records[number] = NativeTableLayouts.Find(number, records[number], profile.LayoutFor(number))!.Apply(records[number], fields);
+    }
+
+    [Fact]
     public void Later_candidates_distinguish_exact_free_screening_local_fixed_charge_and_regional_rejection()
     {
         var profile = FirmwareTableProfiles.Find(FirmwareTableProfiles.GraphicalMultiPay180)!;
