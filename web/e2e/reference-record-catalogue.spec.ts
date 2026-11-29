@@ -25,6 +25,13 @@ test('finds record layouts and distinguishes historical labels from operational 
           completeCatalogue: true, observedLengthsOnly: false, editorStatus: 'template', editorProfile: 'Later packed profile' }],
       registeredDefinitions: [], behaviorObservation: 'Exact free route observed on the emulator' },
     { number: 94, name: 'Code download schedule', kind: 'scheduler_record', layouts: [], firmware: [], registeredDefinitions: [] },
+    { number: 133, name: 'Graphical screens 3', kind: 'native_editor', layouts: [{ number: 133, length: 9224, profile: 'Later packed profile', draftTemplateAvailable: true }],
+      firmware: [{ profileId: 'reference-later', label: 'Later reference profile', length: 9224, terminalAcknowledged: true,
+        completeCatalogue: true, observedLengthsOnly: false, editorStatus: 'template', editorProfile: 'Later packed profile',
+        behaviorObservation: 'The unmarked choice was denied and the marked free choice permitted before and after restart.' }], registeredDefinitions: [] },
+    { number: 135, name: 'Carrier screens', kind: 'native_editor', layouts: [{ number: 135, length: 1109, profile: 'Later packed profile', draftTemplateAvailable: true }],
+      firmware: [{ profileId: 'reference-later', label: 'Later reference profile', length: 1109, terminalAcknowledged: true,
+        completeCatalogue: true, observedLengthsOnly: false, editorStatus: 'template', editorProfile: 'Later packed profile' }], registeredDefinitions: [] },
   ]
   await page.route('**/*', async route => {
     const request = route.request()
@@ -70,8 +77,19 @@ test('finds record layouts and distinguishes historical labels from operational 
   await expect(screening).toContainText('No behavior observation recorded for this target profile.')
   await expect(screening).not.toContainText('Exact free route observed on the emulator')
   await page.getByLabel('Target profile').selectOption('reference-later')
-  await expect(coverage).toContainText('Recorded message types: 1; matching native editors: 1; authorable: 1; emulator acknowledgements: 0')
+  await expect(coverage).toContainText('Recorded message types: 3; matching native editors: 3; authorable: 3; emulator acknowledgements: 2')
+  await expect(coverage).toContainText('recorded behavior observations: 1')
   await expect(screening).toContainText('Matching native editor with draft template')
+  await page.getByLabel('Find a record').fill('MT133')
+  const graphicalChoice = reference.getByRole('row').filter({ hasText: 'Graphical screens 3' })
+  await expect(graphicalChoice).toContainText('marked free choice permitted before and after restart')
+  await page.getByLabel('Find a record').fill('MT135')
+  const carrier = reference.getByRole('row').filter({ hasText: 'Carrier screens' })
+  await expect(carrier).toContainText('emulator MT14 observed')
+  await expect(carrier).toContainText('No behavior observation recorded for this target profile.')
+  await page.getByLabel('Target profile').selectOption('reference-older')
+  await page.getByLabel('Find a record').fill('MT133')
+  await expect(graphicalChoice).toHaveCount(0)
   await page.getByLabel('Target profile').selectOption('all')
   await page.getByLabel('Find a record').fill('MT62')
   const numbering = reference.getByRole('row').filter({hasText:'Numbering plan'})

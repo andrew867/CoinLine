@@ -92,8 +92,32 @@ public static partial class NativeTableLayouts
                 findings.Add($"{days[day]} has an out-of-range discount period time. Review the stored hours and minutes; imported bytes are retained.");
                 continue;
             }
-            if (Enumerable.Range(0, 1440).Any(minute => DiscountWindowContains(first.Value, minute) && DiscountWindowContains(second.Value, minute)))
-                findings.Add($"{days[day]} discount periods overlap. The terminal selects period 1 first, even if its payment option does not apply. Review the schedule.");
+            if (first.Value.Start > first.Value.End || second.Value.Start > second.Value.End)
+            {
+                findings.Add($"{days[day]} has a discount period ending before its start. Overnight selection is not qualified; review the stored times. Imported bytes are retained.");
+                continue;
+            }
+            if (first.Value.Start < first.Value.End && second.Value.Start < second.Value.End && second.Value.Start <= first.Value.End)
+            {
+                var overlap = first.Value.Start < second.Value.End && second.Value.Start < first.Value.End;
+                findings.Add(overlap
+                    ? $"{days[day]} discount periods overlap. The documented order requires period 2 to start after period 1 ends; terminal precedence is not established."
+                    : $"{days[day]} discount periods are not in the documented order. Period 2 must start after period 1 ends; terminal selection is not established.");
+                continue;
+            }
+            if (second.Value.Start < second.Value.End)
+            {
+                var secondOffset = DiscountPeriodStart + (day * 2 + 1) * DiscountPeriodSize;
+                var secondZones = record.Slice(secondOffset + 4, DiscountZones.Length);
+                if (HasEnabledDiscount(secondZones))
+                    findings.Add($"{days[day]} has an enabled second discount period. A tested graphical holiday schedule did not apply its second-period discount even with ordered daily intervals. Verify terminal selection before relying on this setting.");
+            }
+            if (first.Value.Start < first.Value.End && first.Value != (0, 1440))
+            {
+                var firstOffset = DiscountPeriodStart + day * 2 * DiscountPeriodSize;
+                if (HasEnabledDiscount(record.Slice(firstOffset + 4, DiscountZones.Length)))
+                    findings.Add($"{days[day]} schedule has an enabled partial-day first discount period. Tested graphical Sunday and holiday schedules did not apply the enabled 02:00 to 08:00 first-period discount; their all-day controls did. Verify terminal selection before relying on this setting.");
+            }
         }
         return findings;
     }
@@ -105,7 +129,11 @@ public static partial class NativeTableLayouts
         return (time[0] * 60 + time[1], time[2] * 60 + time[3]);
     }
 
-    private static bool DiscountWindowContains((int Start, int End) window, int minute) =>
-        window.Start < window.End ? minute >= window.Start && minute < window.End
-            : window.Start > window.End && (minute >= window.Start || minute < window.End);
+    private static bool HasEnabledDiscount(ReadOnlySpan<byte> zones)
+    {
+        foreach (var zone in zones)
+            if ((zone & 0x30) != 0 && (zone & 0x0F) < DiscountCount)
+                return true;
+        return false;
+    }
 }

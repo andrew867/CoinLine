@@ -434,6 +434,9 @@ export function NativeTableEditor({ setId, number, revision, exchangeFile, onExc
       {layout.observedLengthsOnly && <p className="page-intro">Observed firmware profile: this editor is a candidate for the wire record.
         Record-length acknowledgement does not establish that every field has the same meaning on this build.</p>}
       {layout.retainedLayout && <RetainedLayoutReview coverage={layout.retainedLayout} />}
+      {number === 62 && layout.numberingFormatCapacity === 132 && <p className="page-intro">
+        Custom currency fields can be saved, but their display behavior is not qualified. The tested earlier terminal
+        acknowledged a symbol edit from $ to C$ and still showed $0.25, including after restart.</p>}
       {family && <section aria-label="Screening family workspace" className="table-config-panel">
         <h3>{family.familyLabel} screening</h3>
         <p>Maximizer documents {documentedScreeningSlots} entries; this record has {packedScreeningSlots} packed slots.

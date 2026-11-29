@@ -28,3 +28,9 @@ These are reported occurrences, not terminal keypad commands, alarms or remote c
 Filter activity by technician and reception time. The report shows the phone, reported opcode and human-readable meaning, and the association status. Select **Nearby alarms** to view up to twenty preceding alarms on the same phone within 24 hours. These are possible context, not evidence that the technician responded to or resolved the alarm. Actual resolution requires separate confirmation.
 
 Normal diagnostic capture exports retain record order and timing while omitting protected data. The manager's known maintenance frame redaction masks the identifier and recomputes the checksum only for a previously valid frame. The masked frame is not an authentic technician identifier. Unknown, malformed or unrecognized diagnostic data cannot be assumed safe to share.
+
+## Native report acceptance
+
+An independent earlier Multi-pay emulator resumed from its normally saved service state and made an ordinary warm maintenance contact. It reported one previously queued maintenance-entry event, opcode 996. A real PostgreSQL Manager with a technician created through the authenticated directory API associated exactly one report with the configured synthetic technician. The activity API returned the correct phone, opcode, matched status and technician snapshot. The stored DLOG payload contained only its type and opcode, and the received NCC frame was redacted. The terminal cleared the dialogue, the connection closed, no download batch was created and the emulator exited normally.
+
+The isolated native test passed with no skips. This verifies processing a retained native report, not a newly entered operation in that particular run. Newly entered operator-defined codes, live browser observation against that same native session, other terminal profiles and physical equipment require separate acceptance.

@@ -244,10 +244,13 @@ public sealed class NativeTableLayoutTests
         Assert.Throws<InvalidOperationException>(() => layout.Apply(edited,
             new Dictionary<string, string> { ["holiday-9.month"] = "4", ["holiday-9.day"] = "31" }));
         var records = new Dictionary<int, byte[]> { [152] = edited };
-        Assert.Contains("MT93", Assert.Single(NativeTableSetReview.Build(records).Findings).Message);
+        var findings = NativeTableSetReview.Build(records).Findings;
+        Assert.Equal(2, findings.Count);
+        Assert.Contains(findings, item => item.Message.Contains("MT93"));
+        Assert.Contains(findings, item => item.Message.Contains("Overnight selection is not qualified"));
         var discountRates = Assert.Single(NativeTableLayouts.DraftTemplates(93), item => item.Profile != NativeTableLayouts.MultiPay);
         records[93] = NativeTableLayouts.CreateDraftTemplate(discountRates);
-        Assert.Empty(NativeTableSetReview.Build(records).Findings);
+        Assert.Contains("Overnight selection is not qualified", Assert.Single(NativeTableSetReview.Build(records).Findings).Message);
     }
 
     [Fact]

@@ -54,4 +54,42 @@ describe('advertising playback', () => {
     expect(advertisingFrame(playback, 260).text).toBe('B'.repeat(19) + ' ')
     expect(advertisingFrame(onHook([beginning, { ...scroll, blankBefore: true }]), 160).text).toBe(' '.repeat(19) + 'B')
   })
+
+  it('reproduces the earlier on-hook native comparison message order for all six display modes', () => {
+    const messages = ['BEFORE SCROLL IN', 'ABCDEFGHIJKLMNOPQRST', 'BEFORE SCROLL OUT', 'QRSTUVWXYZ0123456789',
+      'BEFORE BOTH', '1234567890ABCDEFGHIJ', 'FLASH EXAMPLE', 'ALTERNATING FIRST', 'ALTERNATING SECOND']
+    const base = messages.map((text, index) => slot(text, { durationTicks: index === 8 ? 0 : index >= 6 ? 400 : 200 }))
+    const modes = [0, 3, 0, 4, 0, 5, 1, 2, 0]
+    const configured = { ...features, scrollTicks: 10 }
+    const line = (text: string) => text.padEnd(20)
+    const blank = line('')
+    const lines = messages.map(line)
+    function output(slots: AdvertisingSlot[]) {
+      const playback = compileAdvertisingPlayback(advertisingPage(slots, configured, 'onHook'), firmwareAdvertisingTiming(10))
+      const samples = [] as string[]
+      for (let tick = playback.start; tick < playback.start + playback.first.ticks; tick++) {
+        const text = advertisingFrame(playback, tick).text
+        if (text !== samples.at(-1)) samples.push(text)
+      }
+      return samples
+    }
+    function shifted(from: string, to: string) {
+      return Array.from({ length: 20 }, (_, i) => from.slice(i + 1) + to.slice(0, i + 1))
+    }
+    const ordered = (sequence: string[], expected: string[]) => {
+      let next = 0
+      for (const expectedLine of expected) {
+        const found = sequence.indexOf(expectedLine, next)
+        expect(found, `Missing ordered display row ${JSON.stringify(expectedLine)}`).toBeGreaterThanOrEqual(next)
+        next = found + 1
+      }
+    }
+    expect(output(base)).toEqual(lines.slice(0, 8))
+    const changed = output(base.map((value, index) => ({ ...value, mode: modes[index] })))
+    ordered(changed, [lines[0], ...shifted(lines[0], lines[1]), lines[2], lines[3], ...shifted(lines[3], blank),
+      lines[4], ...shifted(lines[4], lines[5]), ...shifted(lines[5], blank),
+      lines[6], blank, lines[6], lines[7], blank, lines[8], blank, lines[7]])
+    // The zero-duration partner appears through alternate mode, not as its own static display.
+    expect(changed.at(-1)).not.toBe(lines[8])
+  })
 })

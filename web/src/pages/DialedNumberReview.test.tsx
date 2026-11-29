@@ -9,6 +9,28 @@ import { RatingQuoteTool } from './RatingQuoteTool'
 vi.mock('../api/client', () => ({ apiFetch: vi.fn(), apiGet: vi.fn(), apiPost: vi.fn() }))
 afterEach(() => { cleanup(); vi.resetAllMocks(); consoleSession.clear() })
 
+it('displays area rating feature and competing screening advisories without presenting a selected price', async () => {
+  vi.mocked(apiFetch).mockResolvedValueOnce(Response.json({ setRevision: 1, profile: 'Later packed', review: {
+    supported: true, reason: null, findings: [{ tableNumber: 26, entry: 'Area-code set rating', interpretation: 'Disabled' },
+      { tableNumber: 92, entry: 'Screening rule 1', interpretation: 'Paid toll; rate field 127', rateIndex: 127 },
+      { tableNumber: 150, entry: 'Area code', interpretation: 'Code 6: MT73 index 20', rateIndex: 20 }],
+    tariffs: [{ index: 127, classification: 'Host-rated inter-area toll', initialSeconds: 0, initialCents: 0, additionalSeconds: 0, additionalCents: 0 }],
+    reviewedRecords: [26, 73, 92, 150], missingRecords: [], unreviewedRecords: [], warnings: [
+      'MT26 area-code set-based rating is disabled or not established. These MT150 entries are saved settings, not proof that the phone will use them.',
+      "MT92 matching paid toll screening and MT150 area-code lookup select different rating references or actions. Changing MT150 alone may not change the caller's quote; review the actual terminal route. The effective rule precedence is not established by this review.",
+    ],
+  } }))
+  render(<MemoryRouter><DialedNumberReview setId="test-set" recordRevision="150:1" /></MemoryRouter>)
+  fireEvent.click(screen.getByText('Review a dialed number across saved tables'))
+  fireEvent.change(screen.getByLabelText('Test dialed digits'), { target: { value: '12025550123' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Review saved configuration' }))
+  expect(await screen.findByText(/MT26 area-code set-based rating is disabled/)).toBeVisible()
+  expect(screen.getByText(/Changing MT150 alone may not change the caller's quote/)).toBeVisible()
+  expect(screen.getByText('Referenced MT73 tariff rows (not selected call price)')).toBeVisible()
+  expect(screen.getByText('Host-rated inter-area toll')).toBeVisible()
+  expect(screen.getByText('Code 6: MT73 index 20')).toBeVisible()
+})
+
 it('shows independent screening, tariffs and missing records, and discards stale results', async () => {
   vi.mocked(apiFetch).mockResolvedValueOnce(new Response(JSON.stringify({ setRevision: 2, profile: 'Later packed', review: {
     supported: true, reason: null, findings: [{ tableNumber: 92, entry: 'Screening rule 1', interpretation: 'Free flag clear', rateIndex: 1 },

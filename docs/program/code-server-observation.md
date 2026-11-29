@@ -2,6 +2,8 @@
 
 The MT94 Manager scheduling workflow prepares, delivers and records the acknowledgement of code-download parameters. The subsequent independent code-server call is a different protocol conversation. Parameter acknowledgement does not prove the call occurred, an image was transferred, or the terminal rebooted into the requested version.
 
+The observations below document earlier stages of protocol qualification. A subsequent [complete native two-version upgrade](native-upgrade-qualification.md#verified-compatibility-result) through the actual Manager verified the distinct graphical controller pair, complete selected transfer with a bounded recovery, target configuration, persistent restart and service. That result does not extend to the other historical observation-only configurations or physical equipment.
+
 The existing XMODEM sender is tested separately using generated payloads and scripted peers. It requires a receiver negotiation byte before writing a block, distinguishes a closed transport from a response timeout, reports receiver cancellation, and repeats a rejected block without advancing its sequence or payload progress. An acknowledged EOT establishes transport completion only. The firmware job still requires independent terminal version and configuration confirmation; this sender does not establish that the native code-server call uses this exact transfer sequence.
 
 An independent bounded XMODEM-128 receiver now supports the opposite direction for an explicitly selected duplex session. It negotiates checksum or CRC mode, checks sequence and complement, limits blocks and session time, accepts exact duplicate retries without appending them twice, and withholds incomplete or invalid results. The caller receives block-rounded bytes and must validate the application record and its padding separately. Generated-data tests do not establish native request layout, authorization, application acknowledgement or successful code delivery. No incoming listener is enabled by this component.
@@ -21,6 +23,18 @@ Use a distinct lab-only code-server modem alias routed to this listener. Keep or
 The next acceptance gates are an observed native handshake, documented compatible transfer framing, an independently approved target image and isolated code-download parameters. Actual image delivery, device verification, reboot and interrupted-transfer recovery are not established by this observer. Do not direct an operator's in-service phone at the bench endpoint.
 
 The tests use only loopback synthetic data. They check that the listener sends zero bytes, that arbitrary input is absent from its report, that idle connections close and that the receive cap applies.
+
+## Incoming request negotiation endpoint
+
+After the separate modem route is established, run the standalone observation endpoint on an explicitly chosen local port. Unlike the passive listener above, it sends only the ordinary XMODEM receiver negotiation and transport acknowledgements. The endpoint does not reply to the application request, authorize a job, or serve an image.
+
+```sh
+cd backend
+dotnet run --project tools/HostPlatform.Tools.CodeServerObservation -- \
+  --port 4001 --mode checksum --attempts 3 --connection-seconds 300 --session-seconds 60
+```
+
+The process binds IPv4 loopback only and emits JSON lines for readiness, each bounded attempt and normal closure. The chosen port can be zero for an ephemeral test port. Choose `crc` for an independent CRC negotiation test where appropriate. The process accepts a maximum of six sequential connections, each with its own bounded accept and receive wait, and retains no request bytes. Exit code 0 means at least one request transfer completed, 2 means none completed, 64 means invalid arguments and 130 means interrupted. A completed request transfer is still not application authorization or code delivery. Do not expose the endpoint on the LAN or reuse the normal NCC listener. A private loopback tunnel can connect an isolated remote bench without changing the Manager's live execution transport.
 
 ## Native scheduling acceptance
 

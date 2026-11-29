@@ -130,6 +130,7 @@ public sealed class PostgresDiscountCalendarTests
             await Check(raw, 1);
             using (var saved = await Save(observed, DiscountCalendarTestRecord.Changes)) saved.EnsureSuccessStatusCode(); await Check(expected, 2);
             Assert.DoesNotContain(await Findings(), item => item.Contains("periods overlap"));
+            Assert.Contains(await Findings(), item => item.Contains("documented order"));
             Assert.Contains(await Findings(), item => item.Contains("MT93"));
             using (var stale = await Save(observed, DiscountCalendarTestRecord.Changes)) Assert.Equal(HttpStatusCode.Conflict, stale.StatusCode);
             observed = await client.GetFromJsonAsync<JsonElement>(path);
