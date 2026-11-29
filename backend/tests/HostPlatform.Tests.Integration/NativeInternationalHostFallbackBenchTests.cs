@@ -23,7 +23,7 @@ internal sealed class NativeInternationalHostFallbackFact : FactAttribute
 [Collection("PostgreSQL integration")]
 public sealed class NativeInternationalHostFallbackBenchTests
 {
-    private static readonly string[] ExactAlternatives = ["011447700900123", "447700900123"];
+    private static readonly string[] ExactAlternatives = ["447700"];
 
     [Fact]
     public void Host_fallback_edit_preserves_explicit_destination_default_and_reserved_bits()

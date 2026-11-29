@@ -87,10 +87,10 @@ internal sealed class NativeSelectedTableBench(
 
     internal async Task<Guid> ConfigureInternationalFallbackQuoteAsync(string[] exactAlternatives)
     {
-        // This test bench never places voice calls. Limit the independent rate
-        // plan to the exact same fictional keypad destination, with/without its
-        // access prefix, not an entire country or a national catch-all.
-        Assert.Equal(new[] { "011447700900123", "447700900123" }, exactAlternatives);
+        // The independently observed 25-byte international rate request contained
+        // this six-digit rating key, not either form of the full keypad destination.
+        // Keep the isolated quote rule exact; it is not a voice routing permission.
+        Assert.Equal(new[] { "447700" }, exactAlternatives);
         await using var scope = factory.Services.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<HostPlatformDbContext>();
         var customerId = await db.Terminals.Where(row => row.Id == terminal.Id).Select(row => row.Site!.CustomerId).SingleAsync();
@@ -126,7 +126,7 @@ internal sealed class NativeSelectedTableBench(
         var records = await db.CallRecords.AsNoTracking().Include(row => row.Results)
             .Where(row => row.TerminalId == terminal.Id && row.Mode == RatingMode.RealTimeRated && !earlier.Contains(row.Id)).ToListAsync();
         var call = Assert.Single(records);
-        Assert.Contains(call.DialedDigits, exactAlternatives);
+        Assert.Equal(Assert.Single(exactAlternatives), call.DialedDigits);
         Assert.Equal(version, call.AppliedRatePlanVersionId);
         var result = Assert.Single(call.Results);
         Assert.Equal(RatingDecisionKind.Allowed, result.DecisionKind);
@@ -141,7 +141,7 @@ internal sealed class NativeSelectedTableBench(
             row.Category == "ncc" && row.Action == "rate_response");
         Assert.Equal(earlier.Length + 1, responseAudits);
         // Keep only non-identifying, decoded rate evidence, not raw NCC frames.
-        Write("actual-international-rate.json", new { count = records.Count, international = request.International,
+        Write("actual-international-rate.json", new { count = records.Count, international = request.International, keyDigits = request.DialedDigits.Length,
             rateInfo = call.ResponseRaw[1], firstPeriod = BinaryPrimitives.ReadUInt16LittleEndian(call.ResponseRaw.AsSpan(2)),
             firstCents = BinaryPrimitives.ReadUInt16LittleEndian(call.ResponseRaw.AsSpan(4)),
             nextPeriod = BinaryPrimitives.ReadUInt16LittleEndian(call.ResponseRaw.AsSpan(14)),
