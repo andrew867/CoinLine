@@ -34,6 +34,7 @@ public sealed class DlaAuthorizedCodeServerSessionTests
         Assert.Equal(new byte[] { 2 }, result.DeliveredBlocks); Assert.Equal(5, result.PacketsSent); Assert.Equal(1, result.RequestedBlockCount);
         Assert.Equal(5, result.ExpectedPackets); Assert.Equal(5, result.PacketsAttempted); Assert.False(result.DefinitivelyIncomplete);
         Assert.Equal(5, result.PacketsAcknowledged); Assert.Equal("ack", result.LastTransferControl);
+        Assert.Equal(5, result.PacketsWritten); Assert.False(result.RequestedInterruptionOccurred);
         Assert.Equal(69, observed.Length); Assert.All(observed.ToArray(), value => Assert.Equal(0, value));
         Assert.DoesNotContain("sha256", JsonSerializer.Serialize(result), StringComparison.OrdinalIgnoreCase);
     }
@@ -167,6 +168,7 @@ public sealed class DlaAuthorizedCodeServerSessionTests
         Assert.True(result.DefinitivelyIncomplete); Assert.False(result.TransportCompleted);
         Assert.Equal(2, result.PacketsAttempted); Assert.Equal(1, result.PacketsAcknowledged);
         Assert.Equal("peer_closed", result.LastTransferControl);
+        Assert.Equal(3, result.PacketsWritten); Assert.False(result.RequestedInterruptionOccurred);
         Assert.Contains("Receiver closed transport while waiting for packet 2 acknowledgement", result.Detail);
         Assert.Contains(result.Events, entry => entry.Kind == "packet_control" && entry.Packet == 2 && entry.Result == "nak");
     }
