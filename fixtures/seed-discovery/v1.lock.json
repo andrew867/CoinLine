@@ -5,7 +5,7 @@
     {"path":".github/workflows/audio-gram.yml","sha256":"4e339d3752569092a43db62c3cef162f56405d2fcf678d02db4af8bcee69dbbb","branches":0,"mutations":0,"calls":[],"methods":[]},
     {"path":".github/workflows/backend.yml","sha256":"2688264409895781b40594e5d9ac1260bce309906c93b47e11a1d389ee4c2cbd","branches":0,"mutations":0,"calls":[],"methods":[]},
     {"path":".github/workflows/code-server-observer.yml","sha256":"7936dab6ef0e7113c242e5f76272f9eb6f8ac47109ba051f2a4d6929a555e6d5","branches":0,"mutations":0,"calls":[],"methods":[]},
-    {"path":".github/workflows/complete-starters.yml","sha256":"9d40c81e938b86249c1ff4e3ed0d7329d7ddcc0544c9068b7a573b350291ea7b","branches":0,"mutations":0,"calls":[],"methods":[]},
+    {"path":".github/workflows/complete-starters.yml","sha256":"94f2beb8b547c211031c8770c236dbff7f8ab97748e1d77c6f8837c3c5078b01","branches":0,"mutations":0,"calls":[],"methods":[]},
     {"path":".github/workflows/demo-bundle.yml","sha256":"4d42e80b6ddca4eaa7bcc97e047a504242416f94ac07de83b2481cda32a0dc73","branches":0,"mutations":0,"calls":[],"methods":[]},
     {"path":".github/workflows/docs.yml","sha256":"a3e1ac04cc148e7f83f297fe3cac50631d75d41918b22b4498bf6411a5490e8e","branches":0,"mutations":0,"calls":[],"methods":[]},
     {"path":".github/workflows/public-language.yml","sha256":"37198b6857527868768d88e0396c9662e4243ab15a19f6d07cd1bc265ea41b3f","branches":0,"mutations":0,"calls":[],"methods":[]},
@@ -453,7 +453,7 @@
     {"path":"docker/Dockerfile.web","sha256":"93a51c11341d2471c27337370ff2c7a6d492f0bfb79ee11efaf4f13df15929db","branches":0,"mutations":0,"calls":[],"methods":[]},
     {"path":"docker/Dockerfile.worker","sha256":"f90db736db2ef16caf63023120661e44fd6856806e0ef4dd9d09cdc496c13a8d","branches":0,"mutations":0,"calls":[],"methods":[]},
     {"path":"docker/compose.seed-bundle.yml","sha256":"f352961465d5cd05a307f0b4c28abf949a5c0794f8057880b3acfb0d5fc60172","branches":0,"mutations":0,"calls":[],"methods":[]},
-    {"path":"docker/compose.seed-complete.yml","sha256":"2b17845bea1669138d3030464c3549f793de431c67169caf42439e9bc065c514","branches":0,"mutations":0,"calls":[],"methods":[]},
+    {"path":"docker/compose.seed-complete.yml","sha256":"7e3f62288acd9907284aac1e86c0599411a8b0d0a69ee2b1725aefdce0a66ee2","branches":0,"mutations":0,"calls":[],"methods":[]},
     {"path":"docker/compose.seed-contract.yml","sha256":"adbd80fe78d69e1746dc71c332249ad982c1d2f1445c8248d32d1e358346f728","branches":0,"mutations":0,"calls":[],"methods":[]},
     {"path":"docker/docker-compose.code-server.yml","sha256":"d695f222fc8b0c7b5000d0060dad6fcaafbda8f5dccb2712555d329169bb581f","branches":0,"mutations":0,"calls":[],"methods":[]},
     {"path":"docker/docker-compose.demo-seeds.yml","sha256":"eb88ae17e8b59d41473bc1d28072e81e660ae7e7e4e03b0c166e9df39c67b213","branches":0,"mutations":0,"calls":[],"methods":[]},
@@ -474,6 +474,7 @@
     {"path":"scripts/test_complete_seed.py","sha256":"8fae753856971e307ee22d7201be56a0cd8b8caae3d5c4dc75578e9953bd8acf","branches":0,"mutations":0,"calls":[],"methods":[]},
     {"path":"scripts/test_seed_bundle.py","sha256":"1b372ae8ab5a68b1bf71b5ba1588f7576cc682b39c2fc3469de2f9e4de3cd24b","branches":0,"mutations":0,"calls":[],"methods":[]},
     {"path":"scripts/verify-seed-contract.py","sha256":"13611fd54a36874c00e149af672f2d80cc07934d2bd92e6c8e443d46969b6297","branches":0,"mutations":0,"calls":[],"methods":[]},
-    {"path":"scripts/verify-seed-discovery.py","sha256":"4dbf329fb53ba0494ac2d3afdbdd86e3062fa1b446977a06e4ed4cc0203409b0","branches":0,"mutations":0,"calls":[],"methods":[]}
+    {"path":"scripts/verify-seed-discovery.py","sha256":"4dbf329fb53ba0494ac2d3afdbdd86e3062fa1b446977a06e4ed4cc0203409b0","branches":0,"mutations":0,"calls":[],"methods":[]},
+    {"path":"scripts/verify-seed-restart.py","sha256":"0242e6c8a91ca76911281a8abfeb9bbb1f29838404d6e7ba1cf1e3ef350f0e12","branches":0,"mutations":0,"calls":[],"methods":[]}
   ]
 }

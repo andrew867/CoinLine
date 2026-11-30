@@ -51,6 +51,11 @@ jobs:
         run: |
           docker compose -f docker/compose.seed-contract.yml -f docker/compose.seed-complete.yml up -d --build
           docker compose -f docker/compose.seed-contract.yml -f docker/compose.seed-complete.yml run --rm verifier --capture-session
+      - name: Restart the actual API and retain its prior session and complete graph
+        run: |
+          docker compose -f docker/compose.seed-contract.yml -f docker/compose.seed-complete.yml restart api
+          docker compose -f docker/compose.seed-contract.yml -f docker/compose.seed-complete.yml run --rm --no-deps seed --seed-command report --seed-directory /prepared/input --seed-receipts /var/coinline/payloads/seed/receipts
+          docker compose -f docker/compose.seed-contract.yml -f docker/compose.seed-complete.yml run --rm --no-deps --entrypoint python verifier /verify/verify-seed-restart.py
       - name: Repeat actual recipe, export twice, restore independently and sign in
         run: |
           docker compose -f docker/compose.seed-contract.yml -f docker/compose.seed-complete.yml run --rm seed

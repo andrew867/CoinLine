@@ -14,5 +14,8 @@ services:
     command: ["--seed-command", "apply", "--seed-directory", "/prepared/input", "--seed-receipts", "/var/coinline/payloads/seed/receipts"]
     volumes:
       - complete-input:/prepared:ro
+  verifier:
+    volumes:
+      - ../scripts/verify-seed-restart.py:/verify/verify-seed-restart.py:ro
 volumes:
   complete-input:
