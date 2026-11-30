@@ -248,7 +248,13 @@ using (var scope = app.Services.CreateScope())
     else
         await db.Database.EnsureCreatedAsync();
     await NccMaintenanceCapturePrivacy.ScrubStoredAsync(db);
-    await OperatorAccountBootstrap.EnsureAsync(db, app.Configuration, app.Environment, platformOpts.Value.Seed.EnableDemoData);
+    var installedSeed = await SeedContractService.FindAsync(db, default);
+    var bootstrapEvidence = new SeedExecutionEvidence(installedSeed?.State.GraphIdentityVersion ?? 1);
+    await bootstrapEvidence.RunBootstrapAsync(db,
+        () => OperatorAccountBootstrap.EnsureAsync(db, app.Configuration, app.Environment,
+            platformOpts.Value.Seed.EnableDemoData, evidence: bootstrapEvidence), default);
+    SeedExecutionEvidence.Persist(db, bootstrapEvidence.Receipt("api-startup"));
+    await db.SaveChangesAsync();
     await SeedData.EnsureSeedAsync(db, platformOpts.Value.Seed.EnableDemoData);
     if (platformOpts.Value.Seed.EnableDemoData && !string.IsNullOrWhiteSpace(platformOpts.Value.Seed.DemoConfigurationBundlePath))
         await DemoConfigurationSeed.EnsureAsync(db, platformOpts.Value.Seed.DemoConfigurationBundlePath);

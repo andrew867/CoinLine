@@ -1,11 +1,15 @@
 using System.Text.RegularExpressions;
+using System.Text.Json.Serialization;
 using HostPlatform.Domain;
+using Microsoft.EntityFrameworkCore;
 
 namespace HostPlatform.Infrastructure.Persistence;
 
 public sealed record SeedPredicateObservation(string Id, bool Value);
 public sealed record SeedObservedChange(string? LogicalId, string RowIdSha256, string Entity, string Kind, string? Before, string? After);
 public sealed record SeedObservedMembership(string Entity, int Before, int After);
+public sealed record SeedCredentialEffects(int CreatedAccounts, int ChangedCredentials,
+    int InvalidatedSessionGenerations, int DisabledAccounts, bool NoCredentialRotation);
 public sealed record SeedProducerObservation(string Id, string Outcome, SeedPredicateObservation[] Predicates,
     SeedObservedChange[] Changes)
 {
@@ -16,6 +20,8 @@ public sealed record SeedExecutionReceipt(int SchemaVersion, Guid RunId, string 
     SeedProducerObservation[] Observations)
 {
     public int GraphIdentityVersion { get; init; } = 1;
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public SeedCredentialEffects? CredentialEffects { get; init; }
 }
 
 /// <summary>Observed control flow and normalized row changes, without row values or credentials.</summary>
@@ -26,10 +32,12 @@ public sealed class SeedExecutionEvidence
         "set-absent", "definition-absent", "assignment-exists", "product-exists", "smartcard-type-exists",
         "orphan-balances", "account-exists", "issuance-prerequisite-absent", "plan-absent", "version-absent",
         "rules-absent", "publication-required", "destination-absent", "classes-absent", "code-exists",
-        "active-seed-session-absent", "registry-nonempty"];
+        "active-seed-session-absent", "registry-nonempty", "development-environment", "development-user-absent",
+        "retired-credential", "configured-development-credential", "enabled-admin-exists", "bootstrap-requested", "retired-enabled"];
     private readonly List<SeedProducerObservation> observations = [];
     private readonly Stack<List<SeedPredicateObservation>> predicates = [];
     private readonly int graphIdentityVersion;
+    private SeedCredentialEffects? credentialEffects;
     public Guid RunId { get; } = Guid.NewGuid();
 
     public SeedExecutionEvidence(int graphIdentityVersion = 1)
@@ -48,6 +56,43 @@ public sealed class SeedExecutionEvidence
     }
 
     public static bool Decide(SeedExecutionEvidence? evidence, string id, bool value) => evidence?.Decision(id, value) ?? value;
+
+    public async Task RunBootstrapAsync(HostPlatformDbContext db, Func<Task> action, CancellationToken ct)
+    {
+        // Credential values remain in memory only. The normalized graph omits
+        // these fields, so a stable graph fingerprint cannot prove preservation.
+        // Bootstrap reads account rows only, independent of operational history size.
+        var before = await db.OperatorAccounts.AsNoTracking().ToDictionaryAsync(row => row.Id, ct);
+        var original = SnapshotAccounts(before.Values);
+        var decisions = new List<SeedPredicateObservation>();
+        predicates.Push(decisions);
+        try
+        {
+            await action();
+            var after = await db.OperatorAccounts.AsNoTracking().ToDictionaryAsync(row => row.Id, ct);
+            var created = after.Keys.Except(before.Keys).Count();
+            var changed = after.Values.Count(row => !before.TryGetValue(row.Id, out var previous) || row.PasswordHash != previous.PasswordHash);
+            var invalidated = after.Values.Count(row => before.TryGetValue(row.Id, out var previous) && row.SessionGeneration != previous.SessionGeneration);
+            var disabled = after.Values.Count(row => before.TryGetValue(row.Id, out var previous) && previous.Enabled && !row.Enabled);
+            credentialEffects = new(created, changed, invalidated, disabled, changed == 0);
+            var changes = Changes(original, SnapshotAccounts(after.Values));
+            observations.Add(new("OperatorAccountBootstrap",
+                changes.Length != 0 || changed != 0 || invalidated != 0 || disabled != 0 ? "executed-changed" : "executed-unchanged",
+                decisions.ToArray(), changes)
+            {
+                Membership = [new(nameof(OperatorAccount), before.Count, after.Count)]
+            });
+        }
+        finally { predicates.Pop(); }
+
+        Dictionary<string, SnapshotRow> SnapshotAccounts(IEnumerable<OperatorAccount> accounts)
+        {
+            var entityType = db.Model.FindEntityType(typeof(OperatorAccount))!;
+            return SeedContractGraph.Capture(accounts.Select(row => new SeedContractGraph.Row(entityType, row)).ToList(), graphIdentityVersion)
+                .ToDictionary(row => RowKey(row.Row), row => new SnapshotRow(nameof(OperatorAccount), row.Record.LogicalId,
+                    SeedContractGraph.Fingerprint(row.Record)));
+        }
+    }
 
     public async Task RunAsync(HostPlatformDbContext db, string producer, Func<Task> action, CancellationToken ct)
     {
@@ -107,12 +152,13 @@ public sealed class SeedExecutionEvidence
     public SeedExecutionReceipt Receipt(string entryPoint)
     {
         var identity = SeedArtifactIdentity.Read();
+        var startup = entryPoint == "api-startup";
         // Producer scopes are implemented before the full branch/entrypoint coverage gate.
         // Never convert an aggregate observation into a claim of complete branch coverage.
-        return new(2, RunId, entryPoint, identity.SourceCommit, identity.SourceInventorySha256,
+        return new(startup ? 3 : 2, RunId, entryPoint, identity.SourceCommit, identity.SourceInventorySha256,
             "partial-producer-observations", SeedContractService.Producers.Select(row => row.Id)
                 .Except(observations.Select(row => row.Id)).Order(StringComparer.Ordinal).ToArray(), observations.ToArray())
-            { GraphIdentityVersion = graphIdentityVersion };
+            { GraphIdentityVersion = graphIdentityVersion, CredentialEffects = startup ? credentialEffects : null };
     }
 
     public static void Validate(SeedExecutionReceipt receipt)
@@ -121,8 +167,14 @@ public sealed class SeedExecutionEvidence
         var producers = SeedContractService.Producers.Select(row => row.Id).Append("InteractiveProvisioner").Append("GraphImport").ToHashSet();
         var entities = typeof(Customer).Assembly.GetTypes().Where(type => type.IsClass && type.Namespace == "HostPlatform.Domain")
             .Select(type => type.Name).ToHashSet();
-        if (receipt == null || receipt.SchemaVersion != 2 || receipt.RunId == Guid.Empty || receipt.GraphIdentityVersion is not (1 or 2) ||
-            receipt.EntryPoint is not ("console-apply" or "console-repeat" or "console-import") ||
+        var console = receipt?.SchemaVersion == 2 && receipt.EntryPoint is "console-apply" or "console-repeat" or "console-import";
+        var startup = receipt?.SchemaVersion == 3 && receipt.EntryPoint == "api-startup";
+        var effects = receipt?.CredentialEffects;
+        if (receipt == null || (!console && !startup) || receipt.RunId == Guid.Empty || receipt.GraphIdentityVersion is not (1 or 2) ||
+            console && effects != null || startup && (effects == null || effects.CreatedAccounts < 0 || effects.ChangedCredentials < effects.CreatedAccounts ||
+                effects.InvalidatedSessionGenerations < 0 || effects.DisabledAccounts < 0 || effects.NoCredentialRotation != (effects.ChangedCredentials == 0) ||
+                receipt.Observations?.Any(row => row != null && row.Id == "OperatorAccountBootstrap") != true ||
+                receipt.UnobservedProducers?.Contains("OperatorAccountBootstrap") != false) ||
             receipt.CoverageStatus != "partial-producer-observations" ||
             !Hash(receipt.SourceInventorySha256) || receipt.UnobservedProducers == null || receipt.Observations == null ||
             receipt.SourceCommit != null && !Hash(receipt.SourceCommit, 40) ||
