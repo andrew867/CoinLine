@@ -21,7 +21,7 @@ The initial implementation PR cleanup is complete; the remaining draft for chang
 
 ## Work after alpha
 
-- Native positive card settlement and additional supported card/application qualification, using isolated approved integrations.
+- ShadyBank's independent alpha and feature freeze first, including actual TOTP portal login and scoped closed-loop account and merchant contracts; then native positive card settlement and additional supported card/application qualification.
 - Additional reviewed remote-update pairs, their recovery behavior and configuration transitions.
 - Communications performance, graphical usage and deeper collection reporting.
 - Wider editor and rating parity, including additional key layouts, discount periods, carrier settings, and terminal-specific configuration behavior.

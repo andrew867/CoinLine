@@ -28,7 +28,7 @@ Implementation sequence: capture the current successful baseline, update toolcha
 | ID | Specification |
 | --- | --- |
 | FREEZE-01 | Review the remaining open PRs against live `main`. Retain independently justified changes, avoid duplicate incompatible implementations, document each PR's disposition and keep positive native report tests intact when their behavior is unqualified. |
-| FREEZE-02 | Pin the release candidate commit, three primary profile identifiers, reviewed starter configuration versions, terminal/emulator identifiers and exact artifact digests. Keep privately supplied terminal artifacts outside public release files. Do not substitute a different profile based solely on equal-length records. |
+| FREEZE-02 | After ShadyBank's independent BANK-01 contract freeze, pin the CoinLine release candidate commit, three primary profile identifiers, reviewed starter configuration versions, terminal/emulator identifiers and exact artifact digests. Keep privately supplied terminal artifacts outside public release files. Do not substitute a different profile based solely on equal-length records. |
 | FREEZE-03 | Create a release scope manifest distinguishing supported workflow/profile combinations, experimental isolated features and excluded/unqualified features. Release fixes after the freeze must be traced to requirements and re-tested against the current candidate. |
 
 ## Deployment and data integrity (A2)

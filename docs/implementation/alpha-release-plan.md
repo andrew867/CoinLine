@@ -8,6 +8,8 @@
 
 **Priority decision:** move to .NET 10 LTS and Node.js 24 LTS before adding further features. This is the first engineering tranche and a release blocker.
 
+**Integration sequencing:** ShadyBank establishes and freezes its own alpha contract first, as part of B1. CoinLine is not feature-frozen now; necessary integration changes continue until the bank and other independent contracts are stable. The later A1 freeze is a release-candidate scope freeze, not a prohibition on integration work before that gate.
+
 This plan supersedes the ordering in the historical [remaining work sequence](remaining-work-sequence.md). The [parity verification matrix](../program/parity-verification-matrix.md) remains the source of individual configuration and terminal evidence. Use the following accompanying documents for execution:
 
 - [Alpha release specification](alpha-release-spec.md): numbered requirements, release scope and decision rules.
@@ -37,7 +39,7 @@ Estimates are engineering effort for one focused contributor using an available 
 | Tranche | Priority | Deliverable | Dependency | Estimate | Status |
 | --- | --- | --- | --- | --- | --- |
 | A0 | P0, first | Supported .NET and Node.js runtimes, dependency alignment, unchanged protocol/data behavior | None | 1 to 2 days | Planned |
-| A1 | P0 | PR dispositions recorded; freeze release candidate scope and fixtures | A0; review completed independently | 0.5 to 1 day | Partially complete: PR cleanup done, candidate freeze pending |
+| A1 | P0 | PR dispositions recorded; freeze release candidate scope and fixtures | A0; ShadyBank BANK-01 contract freeze; review completed independently | 0.5 to 1 day | Partially complete: PR cleanup done, candidate freeze pending |
 | A2 | P0 | Clean Docker Compose installation, production-overlay security, database and payload backup/restore, previous-version upgrade rehearsal | A0, A1 | 1 to 2 days | Planned |
 | A3 | P0 | Three-profile native release acceptance, rated/free controls, coin and accounting reliability | A0, A1, A2 | 2 to 3 days | Planned |
 | A4 | P0 | Accurate public docs, reproducible release package, acceptance review, release candidate tag | A0 through A3 | 0.5 to 1 day | Planned |
@@ -62,7 +64,7 @@ The residual implementation PR review is complete at the latest review baseline.
 | [#186](https://github.com/andrew867/CoinLine/pull/186) | Merged: configured UTC clock provider and original-offer retry regression. | Re-run clock and ordinary dialogue tests on the supported runtime. |
 | [#196](https://github.com/andrew867/CoinLine/pull/196) | Conflict-free draft on `main`; full automated checks green, original native positive-report assertions preserved. | Genuine MT37 report under the edited collection policy remains unobserved. Defer to B3; do not block the scoped alpha or promote the negative native attempts to a pass. |
 
-The active release documentation PR is [#224](https://github.com/andrew867/CoinLine/pull/224). After its review/merge and A0, freeze the supported profile list, starter configuration manifests, candidate digests and test run identifiers before A3. After the freeze, only release fixes, documentation and evidence changes enter the release candidate. A1 stays open until that freeze is recorded; a green PR is not candidate acceptance.
+The active release documentation PR is [#224](https://github.com/andrew867/CoinLine/pull/224). After its review/merge, A0 and the independent ShadyBank BANK-01 contract freeze, freeze the supported profile list, starter configuration manifests, candidate digests and test run identifiers before A3. After the freeze, only release fixes, documentation and evidence changes enter the release candidate. A1 stays open until that freeze is recorded; a green PR is not candidate acceptance.
 
 ### A2: repeatable operations
 
