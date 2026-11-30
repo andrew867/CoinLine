@@ -23,6 +23,8 @@ The native importer validates every source record and both numbering overlays, t
 
 All table and raster bytes are preserved. Only five descriptive/distribution metadata files differ in the public copy. The internal delivery inventory accounts for all 166 original files with their baseline/delivered lengths, hashes, disposition and change reason. Its newly generated audit file is listed separately; the external archive digest covers that file as well. No site access credentials or protected card records are added to this demonstration bundle.
 
+The asset manifest's operator-approval wording records the project owner's explicit instruction to include the supplied default advertisements in the public repository. It replaces the earlier generated private-use package instruction. It does not assert a separate third-party license grant or grant rights beyond the owner's authorization.
+
 No source starter is published, assigned or queued for download. The existing sample fleet/history and its short transport fixtures remain preserved. The separate qualified operational configuration and native download evidence, GPM103 tranche, producer execution/skip linkage, fixture classifications, supported-runtime migration and full product release remain independently tracked in the [delivery ledger](../implementation/seed-delivery-milestones.md).
 
 ## Acceptance
