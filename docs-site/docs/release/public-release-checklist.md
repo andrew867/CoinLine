@@ -7,7 +7,7 @@ Use before declaring a **public** or **customer-facing** release of documentatio
 The [next alpha roadmap](alpha-roadmap.md) defines the scope and ordered release gates. Complete its linked engineering specification and test plan before applying the general publication checklist below.
 
 - [ ] A0: .NET 10 LTS and Node.js 24 LTS migration, full regression and actual container startup.
-- [ ] A1: remaining PR disposition, candidate scope and profile manifest freeze.
+- [ ] A1: PR dispositions recorded; reconfirm current state, freeze candidate scope and profile manifests.
 - [ ] A2: clean base/secured deployment, independent backup and restore of database and payloads, and previous-version upgrade rehearsal.
 - [ ] A3: actual supported native installation, selected delivery, paid/free routing, coin accounting and upload/retry acceptance; experimental integrations accurately scoped.
 - [ ] A4: exact final candidate CI, updated public documentation, reproducible artifact inventory and review.

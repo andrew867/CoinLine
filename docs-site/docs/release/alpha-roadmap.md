@@ -9,13 +9,15 @@ The next engineering priority is to move the project to **.NET 10 LTS and Node.j
 | Phase | Outcome | Estimate |
 | --- | --- | --- |
 | A0 | Supported runtimes and dependencies, complete regression tests | 1 to 2 days |
-| A1 | Residual PR review, review-approved starter sets and release candidate scope | 0.5 to 1 day |
+| A1 | Implementation PR dispositions recorded; freeze review-approved starter sets and release candidate scope | 0.5 to 1 day |
 | A2 | Fresh Docker deployment, secured overlay, verified backup, restore and upgrade | 1 to 2 days |
 | A3 | Three primary terminal profile acceptance, reliable rates, selected downloads, coin and accounting workflows | 2 to 3 days |
 | A4 | Release documentation, API artifacts, compatibility and reproducible package review | 0.5 to 1 day |
 | **Total** | **Proposed alpha release** | **5 to 9 engineering days** |
 
 These are estimates, not promised release dates. The project will not publish the new alpha until required tests on the release candidate pass. Earlier native evidence is not a replacement for release acceptance.
+
+The initial implementation PR cleanup is complete; the remaining draft for changed communications performance reporting is a separate post-alpha gate. The supported runtime migration and candidate freeze are still pending.
 
 ## Work after alpha
 

@@ -2,6 +2,8 @@
 
 **Planning baseline:** 2026-11-29, merged `main` at `e658f286d1b58a3ff9ea8f14aa4643a1174bec92`.
 
+**Most recent PR review:** 2026-11-29, `main` at `f2abf6c584179aa2ac26c1d0e220ada38a89b0e0`. The residual non-draft implementation PRs have been merged; the native MT37 reporting draft remains intentionally open. This does not change the historical native acceptance baseline.
+
 **Target:** `v0.2.0-alpha.1`, proposed public, emulator-first release for hobbyists, laboratories and integration developers. The release must be installable and usable without relying on the maintainer's running deployment or private files. It is not a certification of every terminal, payment system or telephone network.
 
 **Priority decision:** move to .NET 10 LTS and Node.js 24 LTS before adding further features. This is the first engineering tranche and a release blocker.
@@ -35,7 +37,7 @@ Estimates are engineering effort for one focused contributor using an available 
 | Tranche | Priority | Deliverable | Dependency | Estimate | Status |
 | --- | --- | --- | --- | --- | --- |
 | A0 | P0, first | Supported .NET and Node.js runtimes, dependency alignment, unchanged protocol/data behavior | None | 1 to 2 days | Planned |
-| A1 | P0 | Review residual PRs, reconcile unique work, freeze release candidate scope and fixtures | A0; review can start independently | 0.5 to 1 day | Planned |
+| A1 | P0 | PR dispositions recorded; freeze release candidate scope and fixtures | A0; review completed independently | 0.5 to 1 day | Partially complete: PR cleanup done, candidate freeze pending |
 | A2 | P0 | Clean Docker Compose installation, production-overlay security, database and payload backup/restore, previous-version upgrade rehearsal | A0, A1 | 1 to 2 days | Planned |
 | A3 | P0 | Three-profile native release acceptance, rated/free controls, coin and accounting reliability | A0, A1, A2 | 2 to 3 days | Planned |
 | A4 | P0 | Accurate public docs, reproducible release package, acceptance review, release candidate tag | A0 through A3 | 0.5 to 1 day | Planned |
@@ -51,16 +53,16 @@ Microsoft lists .NET 9 as out of support since November 10, 2026, and .NET 10 as
 
 ### A1: PR disposition and freeze
 
-Check live PR state at the start of A1; the following list reflects the planning baseline and is not an instruction to alter already merged work.
+The residual implementation PR review is complete at the latest review baseline. Recheck live PR state before the candidate freeze; the following dispositions preserve the reason and evidence for each decision rather than scheduling already merged work again.
 
-| PR | Decision required | Acceptance |
+| PR | Disposition | Remaining acceptance |
 | --- | --- | --- |
-| [#175](https://github.com/andrew867/CoinLine/pull/175) | Standalone bounded diagnostic endpoint | Compare against the existing observer and authorized Manager receiver. Retain only useful nonduplicate functionality, otherwise close with explanation. |
-| [#177](https://github.com/andrew867/CoinLine/pull/177) | Divergent live update implementation | Review unique changes against the already merged and qualified path. Do not merge the conflicting implementation wholesale. Port independently justified corrections into focused PRs with tests, or record why the existing code supersedes them. |
-| [#186](https://github.com/andrew867/CoinLine/pull/186) | Configured UTC clock provider | Confirm current implementation; preserve the original offer on retry. Merge or port the missing improvement after focused clock and ordinary dialogue tests pass. |
-| [#196](https://github.com/andrew867/CoinLine/pull/196) | Modified MT32 communications performance observation | Keep the native positive-report gate unresolved until a genuine MT37 result is observed. Do not enable false passing tests or block the alpha on this optional reporting behavior. |
+| [#175](https://github.com/andrew867/CoinLine/pull/175) | Merged: standalone bounded diagnostic endpoint. | Retain as a diagnostic tool, separate from approved production delivery. Include applicable tool tests in A0. |
+| [#177](https://github.com/andrew867/CoinLine/pull/177) | Merged after reconciliation: the already-qualified Manager path remains in place. The useful unanswered-request retry regression was ported; the alternate listener and unrelated automatic account-reset changes were not merged. Focused 18 tests and full backend, docs and language checks passed. | Re-run existing coverage under A0. No additional native update pair is claimed by this PR. |
+| [#186](https://github.com/andrew867/CoinLine/pull/186) | Merged: configured UTC clock provider and original-offer retry regression. | Re-run clock and ordinary dialogue tests on the supported runtime. |
+| [#196](https://github.com/andrew867/CoinLine/pull/196) | Conflict-free draft on `main`; full automated checks green, original native positive-report assertions preserved. | Genuine MT37 report under the edited collection policy remains unobserved. Defer to B3; do not block the scoped alpha or promote the negative native attempts to a pass. |
 
-Freeze the supported profile list, starter configuration manifests, candidate digests and test run identifiers before A3. After the freeze, only release fixes, documentation and evidence changes enter the release candidate.
+The active release documentation PR is [#224](https://github.com/andrew867/CoinLine/pull/224). After its review/merge and A0, freeze the supported profile list, starter configuration manifests, candidate digests and test run identifiers before A3. After the freeze, only release fixes, documentation and evidence changes enter the release candidate. A1 stays open until that freeze is recorded; a green PR is not candidate acceptance.
 
 ### A2: repeatable operations
 
