@@ -4,9 +4,9 @@ This ledger extends the [versioned seed contract milestone](seed-contract-milest
 
 | ID | Required acceptance | State and evidence |
 | --- | --- | --- |
-| DISC-01 | Detect a new producer or branch even when it writes an already reviewed entity type | Locally verified, nine focused tests passed; CI pending |
-| DISC-02 | Inventory registration, configuration and disabled branches; reject source drift without exposing literals | Locally verified by regression cases; committed inventory covers 462 source/input files; CI pending |
-| DISC-03 | Demonstrate rejection against the actual seed source, restore original bytes and reverify | Actual CLI rejected a new conditional Customer write inside EnsureSeedAsync, identified that method, restored original bytes and verified clean; CI pending |
+| DISC-01 | Detect a new producer or branch even when it writes an already reviewed entity type | Nine focused tests passed locally and in hosted CI |
+| DISC-02 | Inventory registration, configuration and disabled branches; reject source drift without exposing literals | Regression cases and committed 462-file inventory passed locally and in hosted CI |
+| DISC-03 | Demonstrate rejection against the actual seed source, restore original bytes and reverify | Actual CLI rejected the added conditional Customer write, identified EnsureSeedAsync, restored exact bytes and verified clean locally and in hosted CI |
 | DISC-04 | Link the reviewed producer inventory to source revision, predicates, entity operations, stable membership, inputs and runtime execution/skip evidence | Existing startup inventory and graph reports cover part of this; full producer-level linkage remains pending |
 | RECIPE-01 | Product-supported noninteractive complete graphical, regional, GPM103 and runtime catalogue recipe | Pending; GUI instructions do not satisfy this requirement |
 | RECIPE-02 | Preserve every source record, relationship, lifecycle state and payload; stable logical/runtime mapping and repeat apply | Existing graph contract verified; complete recipe execution pending |
@@ -23,4 +23,6 @@ Supported runtime migration remains A0. Freeze sequencing, recovery and the rema
 
 Run the nine focused cases with `dotnet test backend/tools/HostPlatform.Tools.SeedDiscovery.Tests -c Release`. Verify the committed lock using `dotnet run --project backend/tools/HostPlatform.Tools.SeedDiscovery -c Release -- verify . fixtures/seed-discovery/v1.lock.json`. Run the actual-source negative and restoration control with `python scripts/verify-seed-discovery.py`.
 
-All nine focused tests and the final CLI control passed locally with the current compact inventory. The negative control reported only the changed seed source and its fully qualified EnsureSeedAsync method, restored the exact source bytes and verified clean. It did not execute an application, migration or database seed. Windows commands used the required MINGW64 environment. Hosted CI is pending and repeats these checks independently.
+All nine focused tests and the final CLI control passed locally with the current compact inventory. The negative control reported only the changed seed source and its fully qualified EnsureSeedAsync method, restored the exact source bytes and verified clean. It did not execute an application, migration or database seed. Windows commands used the required MINGW64 environment.
+
+Candidate `188adc7b` passed the [hosted discovery workflow](https://github.com/andrew867/CoinLine/actions/runs/46425265493), including all nine tests, clean inventory and actual-source negative/restoration control. The inherited [PostgreSQL and detached Compose acceptance](https://github.com/andrew867/CoinLine/actions/runs/46425265175) also passed both jobs. These are source and backend service results, not terminal or complete recipe acceptance. PR [#227](https://github.com/andrew867/CoinLine/pull/227) depends on #226.
