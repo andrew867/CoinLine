@@ -132,7 +132,8 @@ def main():
         if args.owner_uid is not None or args.owner_gid is not None:
             if os.name != "posix" or args.owner_uid is None or args.owner_gid is None or args.owner_uid < 1 or args.owner_gid < 1:
                 raise ValueError("Choose both non-root POSIX input owners.")
-        demo = args.demo_bundle.absolute() if args.demo_bundle else seed_bundle.bundled_demo(repository, destination.with_name(destination.name + ".expanded-input"))
+        demo = args.demo_bundle.absolute() if args.demo_bundle else seed_bundle.bundled_demo(repository,
+            destination.with_name(destination.name + ".expanded-input"), destination.with_name(destination.name + ".archive-pending-files"))
         result = prepare(repository, demo, destination)
         if args.owner_uid is not None:
             for path in [destination, *destination.rglob("*")]:

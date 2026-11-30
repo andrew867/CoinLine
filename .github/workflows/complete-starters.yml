@@ -47,6 +47,8 @@ jobs:
       COINLINE_SEED_RESTORE_SIGNING_KEY: synthetic-starter-restore-independent-signing-key
     steps:
       - uses: actions/checkout@v4
+      - name: Reproduce the real volume-boundary failure and verify same-volume recovery
+        run: docker compose -f docker/compose.seed-contract.yml -f docker/compose.seed-complete.yml run --rm --no-deps -e COINLINE_REQUIRE_SEPARATE_FILESYSTEM_TEST=1 --entrypoint python complete-input /repo/scripts/test_complete_seed.py
       - name: Docker-only preparation, empty-volume startup and detached HTTP login
         run: |
           docker compose -f docker/compose.seed-contract.yml -f docker/compose.seed-complete.yml up -d --build

@@ -2,6 +2,7 @@
   "schemaVersion": 1,
   "contractId": "coinline-backend-v1",
   "enableDemoData": true,
+  "graphIdentityVersion": 2,
   "interactiveUsername": "demo-admin",
   "bank": {
     "release": "v0.1.0-alpha.1",

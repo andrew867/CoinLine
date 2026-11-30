@@ -52,6 +52,8 @@ The recipe's supplied lab constants are replaceable first-party demonstration ma
 
 The record-reference and application-reference catalogues are fingerprinted in recipe evidence. Catalogue drift is reported independently of persisted entity drift. Export/reimport preserves that evidence without requiring the source directories again. Changing the selected recipe or its input digest on an existing owned graph is refused rather than overwriting it.
 
+The recipe explicitly uses graph identity version 2. A rate rule is identified by its plan version, priority, match kind and pattern, so distinct regional rules may share their intended priority without colliding. The original graph identity version 1 remains the default for existing manifests and installed ownership; exports preserve their declared version. Reusing an installed graph with a different identity version is refused. The importer does not renumber priorities, discard rules or silently relabel an existing graph.
+
 ## Acceptance status
 
 The strict local product round-trip/refusal case passed with the versioned extension. Three source-input preparation/preservation cases and unchanged CLI prepare/repeat passed, checking 192 source files in the prepared recipe inventory. The complete-recipe PostgreSQL and detached Docker workflows remain pending for this candidate. Do not interpret the source preparer, a structurally valid draft, a passing host quote or a catalogue entry as terminal or payment qualification. The [delivery ledger](../implementation/seed-delivery-milestones.md) tracks the remaining source/runtime, complete operational configuration, immutable distribution and native payment gates.

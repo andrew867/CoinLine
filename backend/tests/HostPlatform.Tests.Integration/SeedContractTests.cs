@@ -46,8 +46,12 @@ public sealed class SeedContractTests
         var regional = await harness.Db.RatePlans.Include(row => row.Versions)
             .SingleAsync(row => row.Name == CompleteStarterSeed.RegionalName);
         Assert.Null(regional.PublishedVersionId);
+        var rules = await harness.Db.RateRules.Where(row => regional.Versions.Select(version => version.Id).Contains(row.RatePlanVersionId)).ToArrayAsync();
+        Assert.Contains(rules.GroupBy(row => row.Priority), group => group.Count() > 1);
+        Assert.Equal(rules.Length, rules.Select(row => (row.Priority,row.MatchKind,row.Pattern)).Distinct().Count());
         var report = await SeedContractService.ReportAsync(harness.Db);
         Assert.Empty(report.Drift); Assert.Empty(report.UnownedRows);
+        Assert.Equal(2, report.GraphIdentityVersion);
         Assert.Equal(17, report.StarterProvenance!.Inputs.Length);
         Assert.Equal(9, report.StarterProvenance.Catalogues.Single(row => row.Id == "smartcard-application-reference-v1").Count);
         Assert.All(report.StarterProvenance.Inputs.Where(row => row.Group == "card-carrier-templates"), row => Assert.False(row.InstallEligible));
@@ -84,6 +88,7 @@ public sealed class SeedContractTests
         var package = SeedContractFiles.ReadManifest(exported);
         Assert.Null(package.StarterRecipe);
         Assert.NotNull(package.StarterProvenance);
+        Assert.Equal(2,package.GraphIdentityVersion);
         await second.Apply(package, exported);
         var after = await SeedContractService.ReportAsync(second.Db);
         Assert.Empty(after.Drift);
@@ -163,7 +168,7 @@ public sealed class SeedContractTests
         Copy(Path.Combine(repository.FullName,"fixtures/tables/card-carrier-inactive"),Path.Combine(root,"card-carrier-templates"));
         Copy(Path.Combine(repository.FullName,"fixtures/tables/gpm103-lab-packed-v2"),Path.Combine(root,"gpm103-lab-packed-v2"));
         File.WriteAllText(Path.Combine(root,"manifest.json"),SeedContractJson.Serialize(new SeedContractManifest
-        { DemoBundleDirectory = "demo-bundle", StarterRecipe = CompleteStarterSeed.RecipeId }));
+        { DemoBundleDirectory = "demo-bundle", StarterRecipe = CompleteStarterSeed.RecipeId, GraphIdentityVersion = 2 }));
         return root;
     }
 
@@ -192,6 +197,7 @@ public sealed class SeedContractTests
         Assert.Equal(exportText,File.ReadAllText(Path.Combine(export,"manifest.json")));
         Assert.Equal(exportWriteTime,File.GetLastWriteTimeUtc(Path.Combine(export,"manifest.json")));
         var imported = SeedContractFiles.ReadManifest(export);
+        Assert.Equal(1, imported.GraphIdentityVersion);
         Assert.DoesNotContain("PasswordHash", File.ReadAllText(Path.Combine(export,"manifest.json")));
         Assert.NotEmpty(imported.Records.SelectMany(row => row.Binaries.Values));
         await second.Apply(imported, export);
@@ -217,6 +223,28 @@ public sealed class SeedContractTests
         var binaryPath = Path.Combine(export, descriptor.File);
         var bytes = File.ReadAllBytes(binaryPath); bytes[0] ^= 1; File.WriteAllBytes(binaryPath, bytes);
         Assert.Throws<InvalidOperationException>(() => SeedContractFiles.ReadManifest(export));
+    }
+
+    [Fact]
+    public async Task Complete_recipe_identity_version_distinguishes_shared_priorities_and_keeps_legacy_defaults()
+    {
+        var options = new DbContextOptionsBuilder<HostPlatformDbContext>().UseInMemoryDatabase("identity-" + Guid.NewGuid()).Options;
+        await using var db = new HostPlatformDbContext(options);
+        await SeedData.EnsureSeedAsync(db);
+        var legacyRows = await SeedContractGraph.ReadAllAsync(db, default);
+        var legacy = SeedContractGraph.Capture(legacyRows, 1);
+        Assert.Equal(legacy.Select(row => row.Record.LogicalId), SeedContractGraph.Capture(legacyRows).Select(row => row.Record.LogicalId));
+        var region = HostPlatform.Rating.RegionalRatingStarter.Create().CreateDraft("Regional identity control");
+        db.RatePlans.Add(region); await db.SaveChangesAsync();
+        var all = await SeedContractGraph.ReadAllAsync(db,default);
+        Assert.Throws<InvalidOperationException>(() => SeedContractGraph.Capture(all, 1));
+        var current = SeedContractGraph.Capture(all, 2);
+        Assert.Equal(current.Count,current.Select(row => row.Record.LogicalId).Distinct().Count());
+        var ruleIds = region.Versions.SelectMany(row => row.Rules).Select(row => row.Id).ToHashSet();
+        Assert.Equal(ruleIds.Count,current.Count(row => row.Row.Entity is RateRule rule && ruleIds.Contains(rule.Id)));
+        Assert.Equal(1,new SeedContractManifest().GraphIdentityVersion);
+        Assert.Throws<InvalidOperationException>(() => new SeedContractManifest { StarterRecipe = CompleteStarterSeed.RecipeId,
+            DemoBundleDirectory = "demo-bundle", GraphIdentityVersion = 1 }.Validate());
     }
 
     [PostgresIntegrationFact]

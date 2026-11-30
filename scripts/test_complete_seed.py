@@ -1,6 +1,8 @@
 """Verify complete input preparation and refusal without replacing operator data."""
 import importlib.util
+import errno
 import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -14,6 +16,34 @@ SPEC.loader.exec_module(COMPLETE)
 
 
 class CompletePreparationTests(unittest.TestCase):
+    @unittest.skipUnless(os.name == "posix" and Path("/dev/shm").is_dir(), "Requires a real separate Linux filesystem")
+    def test_expansion_uses_explicit_staging_on_the_destination_filesystem(self):
+        root = Path(tempfile.mkdtemp(prefix="coinline-volume-",dir="/dev/shm"))
+        if root.stat().st_dev == REPOSITORY.stat().st_dev:
+            if os.environ.get("COINLINE_REQUIRE_SEPARATE_FILESYSTEM_TEST") == "1":
+                self.fail("The required separate-filesystem control is unavailable")
+            self.skipTest("Source and destination are on the same filesystem")
+        cache = root.with_name(root.name + "-expanded")
+        staging = root / "staging"
+        legacy_staging = cache.parent.with_name(cache.parent.name + ".pending-files")
+        if not legacy_staging.exists() and not os.access(legacy_staging.parent, os.W_OK):
+            if os.environ.get("COINLINE_REQUIRE_SEPARATE_FILESYSTEM_TEST") == "1":
+                self.fail("The required volume-boundary reproduction cannot stage its control")
+            self.skipTest("Run the volume-boundary reproduction in its isolated root container")
+        # Reproduce the original geometry using actual different filesystems.
+        with self.assertRaises(OSError) as failed:
+            seed_bundle.bundled_demo(REPOSITORY, cache)
+        self.assertEqual(errno.EXDEV, failed.exception.errno)
+        retained = {path.name:path.read_bytes() for path in legacy_staging.iterdir()}
+        self.assertTrue(retained)
+        seed_bundle.bundled_demo(REPOSITORY, cache, staging)
+        self.assertEqual(retained,{path.name:path.read_bytes() for path in legacy_staging.iterdir()})
+        self.assertEqual(cache.stat().st_dev, staging.stat().st_dev)
+        self.assertNotEqual(REPOSITORY.stat().st_dev, cache.stat().st_dev)
+        self.assertEqual(167, len(seed_bundle.files_in(cache)))
+        for path in seed_bundle.files_in(cache).values():
+            self.assertTrue(any(path.samefile(pending) for pending in staging.iterdir()))
+
     def prepare(self):
         # Preserve temporary evidence; no workspace or run tree is removed.
         root = Path(tempfile.mkdtemp(prefix="coinline-complete-input-"))

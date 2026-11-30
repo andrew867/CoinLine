@@ -16,6 +16,7 @@ public sealed class SeedContractManifest
     public int SchemaVersion { get; set; } = 1;
     public string ContractId { get; set; } = "coinline-backend-v1";
     public bool EnableDemoData { get; set; } = true;
+    public int GraphIdentityVersion { get; set; } = 1;
     public string InteractiveUsername { get; set; } = "demo-admin";
     public SeedBankContract Bank { get; set; } = SeedBankContract.Alpha1;
     public List<SeedEntityRecord> Records { get; set; } = [];
@@ -26,7 +27,7 @@ public sealed class SeedContractManifest
 
     public void Validate()
     {
-        if (SchemaVersion != 1 || ContractId != "coinline-backend-v1" || Bank != SeedBankContract.Alpha1)
+        if (SchemaVersion != 1 || ContractId != "coinline-backend-v1" || Bank != SeedBankContract.Alpha1 || GraphIdentityVersion is not (1 or 2))
             throw new InvalidOperationException("Unsupported seed or bank contract version.");
         if (InteractiveUsername.Length is < 2 or > 64 || InteractiveUsername != InteractiveUsername.Trim() ||
             InteractiveUsername.Any(ch => !char.IsAsciiLetterOrDigit(ch) && ch is not '-' and not '_') ||
@@ -37,7 +38,7 @@ public sealed class SeedContractManifest
         if (Records.Select(r => r.LogicalId).Distinct().Count() != Records.Count)
             throw new InvalidOperationException("Duplicate seed logical identity.");
         if (StarterRecipe != null && (StarterRecipe != CompleteStarterSeed.RecipeId || !EnableDemoData ||
-            DemoBundleDirectory != "demo-bundle" || Records.Count != 0 || StarterProvenance != null))
+            DemoBundleDirectory != "demo-bundle" || Records.Count != 0 || StarterProvenance != null || GraphIdentityVersion != 2))
             throw new InvalidOperationException("The complete starter recipe requires a new demo graph and its complete native bundle.");
         if (StarterProvenance != null && (Records.Count == 0 || StarterProvenance.RecipeId != CompleteStarterSeed.RecipeId))
             throw new InvalidOperationException("Starter provenance is only valid with its exported owned graph.");
@@ -61,6 +62,7 @@ public sealed class SeedOwnership
     public int SchemaVersion { get; set; } = 1;
     public string ContractId { get; set; } = "";
     public bool EnableDemoData { get; set; }
+    public int GraphIdentityVersion { get; set; } = 1;
     public string InteractiveUsername { get; set; } = "";
     public SeedBankContract Bank { get; set; } = SeedBankContract.Alpha1;
     public Guid? LastCredentialResetId { get; set; }
@@ -76,7 +78,10 @@ public sealed record SeedPayloadReport(string LogicalId, int Length, string Sha2
 public sealed record SeedContractReport(int SchemaVersion, string ContractId, SeedBankContract Bank,
     string PaymentQualification, SeedProducer[] Producers, SeedMapping[] Mappings,
     SeedPayloadReport[] Payloads, SeedDrift[] Drift, SortedDictionary<string, int> UnownedRows,
-    SeedStarterProvenance? StarterProvenance = null);
+    SeedStarterProvenance? StarterProvenance = null)
+{
+    public int GraphIdentityVersion { get; init; } = 1;
+}
 
 public static class SeedContractJson
 {
