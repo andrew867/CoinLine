@@ -112,6 +112,65 @@ public sealed class SeedContractTests
     }
 
     [PostgresIntegrationFact]
+    public async Task Existing_startup_repairs_and_skip_branches_preserve_operator_values()
+    {
+        await using var test = await Harness.CreateAsync();
+        await SeedData.EnsureSeedAsync(test.Db, true);
+        var customer = await test.Db.Customers.SingleAsync();
+        customer.Name = "Operator edited sample";
+        var description = await test.Db.FieldEventCodeSettings.FirstAsync();
+        description.Description = null;
+        var type = await test.Db.SmartcardTypes.SingleAsync(row => row.Code == "SC_GPM416");
+        type.Notes = "Operator supplied note";
+        var session = await test.Db.NccSessions.SingleAsync();
+        session.Status = NccSessionStatus.Active;
+        var plan = await test.Db.RatePlans.SingleAsync();
+        plan.PublishedVersionId = null;
+        await test.Db.SaveChangesAsync();
+        test.Db.RateRules.RemoveRange(test.Db.RateRules);
+        test.Db.DestinationPrefixes.RemoveRange(test.Db.DestinationPrefixes);
+        test.Db.TimeBands.RemoveRange(test.Db.TimeBands);
+        test.Db.Tariffs.RemoveRange(test.Db.Tariffs);
+        test.Db.DialedNumberClasses.RemoveRange(test.Db.DialedNumberClasses);
+        test.Db.CardBalances.RemoveRange(test.Db.CardBalances);
+        await test.Db.SaveChangesAsync();
+        test.Db.RatePlanVersions.RemoveRange(test.Db.RatePlanVersions);
+        test.Db.CardProducts.Remove(await test.Db.CardProducts.SingleAsync(row => row.Code == "PTN"));
+        test.Db.SmartcardTypes.Remove(await test.Db.SmartcardTypes.SingleAsync(row => row.Code == "PTN_SAMPLE"));
+        await test.Db.SaveChangesAsync();
+        var assignmentId = (await test.Db.TerminalTableAssignments.SingleAsync()).Id;
+        await SeedData.EnsureSeedAsync(test.Db, true);
+        Assert.Equal("Operator edited sample",customer.Name);
+        Assert.Null(description.Description);
+        Assert.Equal("Operator supplied note",type.Notes);
+        Assert.Equal(NccSessionStatus.Closed,session.Status);
+        Assert.Equal(4,await test.Db.RateRules.CountAsync());
+        Assert.Equal(5,await test.Db.DialedNumberClasses.CountAsync());
+        Assert.NotNull(plan.PublishedVersionId);
+        Assert.Equal(2,await test.Db.Tariffs.CountAsync());
+        Assert.Single(await test.Db.TimeBands.ToArrayAsync());
+        Assert.Equal(6,await test.Db.CardProducts.CountAsync());
+        Assert.Equal(3,await test.Db.SmartcardTypes.CountAsync());
+        Assert.Equal((await test.Db.CardAccounts.SingleAsync()).Balance,(await test.Db.CardBalances.SingleAsync()).Amount);
+        Assert.Equal(assignmentId,(await test.Db.TerminalTableAssignments.SingleAsync()).Id);
+        test.Db.TerminalTableAssignments.Remove(await test.Db.TerminalTableAssignments.SingleAsync());
+        await test.Db.SaveChangesAsync();
+        await SeedData.EnsureSeedAsync(test.Db, true);
+        Assert.Equal(2,await test.Db.TableSets.CountAsync());
+        Assert.Single(await test.Db.TerminalTableAssignments.ToArrayAsync());
+
+        await using var populated = await Harness.CreateAsync();
+        populated.Db.Customers.Add(new() { Code = "OWN", Name = "Existing customer" });
+        await populated.Db.SaveChangesAsync();
+        await SeedData.EnsureSeedAsync(populated.Db,true);
+        Assert.Single(await populated.Db.Customers.ToArrayAsync());
+        Assert.False(await populated.Db.Terminals.AnyAsync());
+        Assert.False(await populated.Db.RatePlans.AnyAsync());
+        Assert.False(await populated.Db.CardAccounts.AnyAsync());
+        Assert.False(await populated.Db.TerminalTableAssignments.AnyAsync());
+    }
+
+    [PostgresIntegrationFact]
     public async Task First_apply_refuses_an_existing_unmarked_database_without_adding_seed_data()
     {
         await using var test = await Harness.CreateAsync();
