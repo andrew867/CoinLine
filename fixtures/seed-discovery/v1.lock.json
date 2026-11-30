@@ -8,7 +8,7 @@
     {"path":".github/workflows/demo-bundle.yml","sha256":"4d42e80b6ddca4eaa7bcc97e047a504242416f94ac07de83b2481cda32a0dc73","branches":0,"mutations":0,"calls":[],"methods":[]},
     {"path":".github/workflows/docs.yml","sha256":"a3e1ac04cc148e7f83f297fe3cac50631d75d41918b22b4498bf6411a5490e8e","branches":0,"mutations":0,"calls":[],"methods":[]},
     {"path":".github/workflows/public-language.yml","sha256":"37198b6857527868768d88e0396c9662e4243ab15a19f6d07cd1bc265ea41b3f","branches":0,"mutations":0,"calls":[],"methods":[]},
-    {"path":".github/workflows/seed-contract.yml","sha256":"3ce773acb3b78a573d4f66ff32a28dddde6eca4916c2494d4408bdcacd5f5986","branches":0,"mutations":0,"calls":[],"methods":[]},
+    {"path":".github/workflows/seed-contract.yml","sha256":"db1b30a34273fd0804b0e6e496990256d266a07d6c393e76181f676dfbcb4f1f","branches":0,"mutations":0,"calls":[],"methods":[]},
     {"path":".github/workflows/seed-discovery.yml","sha256":"57cadda861afa3e4f542a644ecfc8c84d121210c3a39d6fed5d3e9a652ae5ec5","branches":0,"mutations":0,"calls":[],"methods":[]},
     {"path":".github/workflows/web.yml","sha256":"c05c8620c552bb1b1496a3d1f597edf58824253bc4bd8346bd85c47f74582c4c","branches":0,"mutations":0,"calls":[],"methods":[]},
     {"path":"backend/.config/dotnet-tools.json","sha256":"6b79a347f11967062a799b52174a898c89860952954e22ecb8832c85e785934a","branches":0,"mutations":0,"calls":[],"methods":[]},
@@ -468,7 +468,7 @@
     {"path":"scripts/restore-postgres.sh","sha256":"02e14924b45b70b83c4ba001714e0d7ebfb4fa9aa13d4cec3e48d5127b4542ac","branches":0,"mutations":0,"calls":[],"methods":[]},
     {"path":"scripts/seed_bundle.py","sha256":"f100169118c549ee593128e5cad73802b775f2583af41d812c2b4dda4693a412","branches":0,"mutations":0,"calls":[],"methods":[]},
     {"path":"scripts/test_seed_bundle.py","sha256":"1b372ae8ab5a68b1bf71b5ba1588f7576cc682b39c2fc3469de2f9e4de3cd24b","branches":0,"mutations":0,"calls":[],"methods":[]},
-    {"path":"scripts/verify-seed-contract.py","sha256":"13611fd54a36874c00e149af672f2d80cc07934d2bd92e6c8e443d46969b6297","branches":0,"mutations":0,"calls":[],"methods":[]},
+    {"path":"scripts/verify-seed-contract.py","sha256":"b4a894f1b1a9468cb1fd5a6a74dd615e61fd902cc6b05c6fba9571b19f43edfe","branches":0,"mutations":0,"calls":[],"methods":[]},
     {"path":"scripts/verify-seed-discovery.py","sha256":"4dbf329fb53ba0494ac2d3afdbdd86e3062fa1b446977a06e4ed4cc0203409b0","branches":0,"mutations":0,"calls":[],"methods":[]}
   ]
 }

@@ -48,6 +48,11 @@ jobs:
           docker compose -f docker/compose.seed-contract.yml run --rm seed --seed-command export --seed-directory /var/coinline/payloads/seed/export --seed-receipts /var/coinline/payloads/seed/receipts
           docker compose -f docker/compose.seed-contract.yml run --rm seed --seed-command export --seed-directory /var/coinline/payloads/seed/export --seed-receipts /var/coinline/payloads/seed/receipts
           docker compose -f docker/compose.seed-contract.yml run --rm verifier
+      - name: Recover a missing private execution file without repeating business mutations
+        run: |
+          docker compose -f docker/compose.seed-contract.yml run --rm verifier --stage-execution-recovery
+          docker compose -f docker/compose.seed-contract.yml run --rm seed --seed-command report --seed-directory /var/coinline/payloads/seed/input --seed-receipts /var/coinline/payloads/seed/receipts
+          docker compose -f docker/compose.seed-contract.yml run --rm verifier --verify-execution-recovery
       - name: Restore exported graph into another empty database and sign in
         run: |
           docker compose -f docker/compose.seed-contract.yml --profile restore up -d restore-api

@@ -17,7 +17,7 @@ This ledger extends the [versioned seed contract milestone](seed-contract-milest
 
 The complete input has 70 manifest records, two numbering overlays and 20 default/reference draft sets. The original graph's 209 owned rows and eight short payloads do not represent that complete recipe. Demo must require the complete bundle rather than falling back to a smaller dataset or manual setup.
 
-The [execution observation tranche](../program/seed-execution-observations.md) records actual console producer calls, Boolean predicates and normalized row changes, with transactional per-run receipts and checked export/import retention. Local compilation and the no-scope refusal case pass; the four database cases explicitly skip without PostgreSQL. This is not yet database or complete coverage acceptance. The workflow now requires those cases against real PostgreSQL, plus existing detached console/login checks.
+The [execution observation tranche](../program/seed-execution-observations.md) records actual console producer calls, Boolean predicates and normalized row changes, with transactional per-run receipts and checked export/import retention. Candidate `1ccec086` passed all 13 hosted PostgreSQL seed/evidence cases and both original/complete-input detached console workflows. Local compilation and the no-scope refusal case pass; the four database cases explicitly skip locally without PostgreSQL. The missing-private-file recovery control still requires its current-head hosted result. Full DISC-04 coverage remains open.
 
 Supported runtime migration remains A0. Freeze sequencing, recovery and the remaining release-profile checks remain independently gated. No shared deployment, terminal assignment or emulator execution is authorized by this ledger.
 
