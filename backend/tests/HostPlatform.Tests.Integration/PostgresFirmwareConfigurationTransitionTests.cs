@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Buffers.Binary;
 using System.Net;
 using System.Net.Http.Json;
 using System.Net.Http.Headers;
@@ -18,6 +19,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Configuration;
 
 namespace HostPlatform.Tests.Integration;
 
@@ -68,15 +70,26 @@ public sealed class PostgresFirmwareConfigurationTransitionTests
         Workflow(false, bindJob: true, serveJob: true, resumeAfterInterruption: true, remainingBlockRetry: true,
             legacyRemainderEvidence: true, restartRemainder: true);
 
+    [PostgresIntegrationFact]
+    public Task Incoming_code_server_job_cutpoint_closes_after_packet_two_and_retains_reason_two_retry() =>
+        Workflow(false, bindJob: true, serveJob: true, resumeAfterInterruption: true, serverCutpoint: true);
+
+    [PostgresIntegrationFact]
+    public Task Incoming_code_server_job_cutpoint_does_not_interrupt_another_approved_job() =>
+        Workflow(false, bindJob: true, serveJob: true, serverCutpoint: true, wrongCutpointJob: true);
+
     private static async Task Workflow(bool automatic, bool targetInstallContact = true, bool recover = false, bool bindJob = false,
         bool serveJob = false, bool cancelBeforeTransfer = false, bool resumeAfterInterruption = false, bool abandonAfterInterruption = false,
-        bool remainingBlockRetry = false, bool legacyRemainderEvidence = false, bool restartRemainder = false)
+        bool remainingBlockRetry = false, bool legacyRemainderEvidence = false, bool restartRemainder = false,
+        bool serverCutpoint = false, bool wrongCutpointJob = false)
     {
         var probe = new TcpListener(IPAddress.Loopback, 0); probe.Start();
         var port = ((IPEndPoint)probe.LocalEndpoint).Port;
         var codeProbe = new TcpListener(IPAddress.Loopback, 0); codeProbe.Start();
         var codePort = ((IPEndPoint)codeProbe.LocalEndpoint).Port; codeProbe.Stop(); probe.Stop();
         var clock = new FixtureClock();
+        var cutpointId = Guid.NewGuid();
+        var firstCodeSession = Guid.Empty;
         var storage = Directory.CreateTempSubdirectory("coinline-code-binding-fixture-");
         await using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(web => web.UseEnvironment("Production")
             .UseSetting("Security:OperatorTokenKey", TestOperatorAuthentication.SigningKey)
@@ -233,6 +246,15 @@ public sealed class PostgresFirmwareConfigurationTransitionTests
             Assert.Contains(attempts[1 - winnerIndex].StatusCode, new[] { HttpStatusCode.BadRequest, HttpStatusCode.Conflict });
             foreach (var response in attempts) response.Dispose();
             var winner = winnerIndex == 0 ? job1 : job2; var loser = winnerIndex == 0 ? job2 : job1;
+            var codeJobId = Guid.Parse(winner.Split('/').Last());
+            var codeJobResource = $"FirmwareUpdateJob:{codeJobId}";
+            if (serverCutpoint)
+            {
+                var configuration = factory.Services.GetRequiredService<IConfiguration>();
+                configuration["IncomingCodeServer:Packet2Cutpoint:Enabled"] = "true";
+                configuration["IncomingCodeServer:Packet2Cutpoint:JobId"] = (wrongCutpointJob ? Guid.NewGuid() : codeJobId).ToString("D");
+                configuration["IncomingCodeServer:Packet2Cutpoint:ArmId"] = cutpointId.ToString("D");
+            }
             var detail = await client.GetFromJsonAsync<JsonElement>(winner);
             Assert.Equal(planId, detail.GetProperty("codeTransitionId").GetGuid());
             Assert.Equal(scheduleId, detail.GetProperty("codeScheduleId").GetGuid());
@@ -331,7 +353,20 @@ public sealed class PostgresFirmwareConfigurationTransitionTests
                                 Assert.True(read > 0); count += read;
                             }
                             Assert.Equal(XmodemConstants.Stx, frame[0]);
+                            if (serverCutpoint)
+                            {
+                                Assert.Equal((byte)(packet + 1), frame[1]);
+                                Assert.Equal((byte)~frame[1], frame[2]);
+                                Assert.Equal(XmodemCodec.BlockCrcCcitt(frame.AsSpan(3, 1024)),
+                                    BinaryPrimitives.ReadUInt16BigEndian(frame.AsSpan(1027, 2)));
+                            }
                             if (packet < attemptedLimit - 1) await peer.WriteAsync(new byte[] { XmodemConstants.Ack }, partialDeadline.Token);
+                        }
+                        if (serverCutpoint)
+                        {
+                            var extra = new byte[1];
+                            var closed = await peer.ReadAsync(extra, partialDeadline.Token);
+                            Assert.True(closed == 0, "The real incoming handler did not close after writing packet two and before accepting its ACK.");
                         }
                         // Close before acknowledging packet two; no later data packet was attempted.
                     }
@@ -344,7 +379,27 @@ public sealed class PostgresFirmwareConfigurationTransitionTests
                     Assert.Equal(remainingBlockRetry ? 13 : 5, partialState.RootElement.GetProperty("ExpectedPackets").GetInt32());
                     Assert.Equal(attemptedLimit, partialState.RootElement.GetProperty("PacketsAttempted").GetInt32());
                     Assert.Equal(attemptedLimit - 1, partialState.RootElement.GetProperty("PacketsAcknowledged").GetInt32());
-                    Assert.Contains(partialState.RootElement.GetProperty("LastTransferControl").GetString(), new[] { "peer_closed", "read_failed" });
+                    if (serverCutpoint)
+                    {
+                        Assert.Equal("ack", partialState.RootElement.GetProperty("LastTransferControl").GetString());
+                        Assert.Equal(2, partialState.RootElement.GetProperty("PacketsSent").GetInt32());
+                        Assert.True(partialState.RootElement.GetProperty("packet2CutpointFired").GetBoolean());
+                        Assert.Equal(cutpointId, partialState.RootElement.GetProperty("cutpointId").GetGuid());
+                        firstCodeSession = partialState.RootElement.GetProperty("sessionId").GetGuid();
+                        Assert.NotEqual(Guid.Empty, firstCodeSession);
+                        Assert.Equal(1, partialState.RootElement.GetProperty("requestReason").GetInt32());
+                        await using var auditScope = factory.Services.CreateAsyncScope();
+                        var auditDb = auditScope.ServiceProvider.GetRequiredService<HostPlatformDbContext>();
+                        var fired = await auditDb.AuditEvents.AsNoTracking().SingleAsync(row =>
+                            row.Category == "firmware.qualification" && row.Action == "packet2_cutpoint_fired" && row.Resource == codeJobResource);
+                        using var firing = JsonDocument.Parse(fired.DetailJson);
+                        Assert.Equal(cutpointId, firing.RootElement.GetProperty("cutpointId").GetGuid());
+                        Assert.Equal(firstCodeSession, firing.RootElement.GetProperty("sessionId").GetGuid());
+                        Assert.Equal(2, firing.RootElement.GetProperty("packetsWritten").GetInt32());
+                        Assert.Equal(1, firing.RootElement.GetProperty("packetsAcknowledged").GetInt32());
+                        Assert.DoesNotContain("requestSha256", fired.DetailJson, StringComparison.OrdinalIgnoreCase);
+                    }
+                    else Assert.Contains(partialState.RootElement.GetProperty("LastTransferControl").GetString(), new[] { "peer_closed", "read_failed" });
                     if (abandonAfterInterruption)
                     {
                         await RejectIncoming(resume);
@@ -419,6 +474,23 @@ public sealed class PostgresFirmwareConfigurationTransitionTests
                 using var state = JsonDocument.Parse(outcome.GetProperty("safetyStateJson").GetString()!);
                 Assert.False(state.RootElement.GetProperty("targetVersionVerified").GetBoolean());
                 Assert.False(state.RootElement.GetProperty("serviceVerified").GetBoolean());
+                if (serverCutpoint)
+                {
+                    await using var auditScope = factory.Services.CreateAsyncScope();
+                    var auditDb = auditScope.ServiceProvider.GetRequiredService<HostPlatformDbContext>();
+                    var cutpoints = await auditDb.AuditEvents.AsNoTracking().Where(row => row.Category == "firmware.qualification" && row.Resource == codeJobResource).ToArrayAsync();
+                    if (wrongCutpointJob) Assert.Empty(cutpoints);
+                    else
+                    {
+                        Assert.Single(cutpoints, row => row.Action == "packet2_cutpoint_armed");
+                        Assert.Single(cutpoints, row => row.Action == "packet2_cutpoint_fired");
+                        Assert.NotEqual(firstCodeSession, state.RootElement.GetProperty("sessionId").GetGuid());
+                        Assert.Equal(2, state.RootElement.GetProperty("requestReason").GetInt32());
+                        Assert.False(state.RootElement.GetProperty("packet2CutpointFired").GetBoolean());
+                    }
+                    Assert.Equal(scheduleId, outcome.GetProperty("codeScheduleId").GetGuid());
+                    Assert.Single(await auditDb.ScheduledTableDownloads.Where(row => row.TableSetId == codeSet.Id).ToArrayAsync());
+                }
                 Assert.Equal(remainingBlockRetry ? 9 : 5, state.RootElement.GetProperty("PacketsAcknowledged").GetInt32());
                 if (remainingBlockRetry)
                 {
