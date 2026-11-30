@@ -52,6 +52,10 @@ public static class SeedContractCommand
         {
             if ((File.GetAttributes(path) & FileAttributes.ReparsePoint) != 0)
                 throw new InvalidOperationException("Login receipt cannot be linked.");
+            if (!OperatingSystem.IsWindows() && (File.GetUnixFileMode(path) &
+                (UnixFileMode.GroupRead | UnixFileMode.GroupWrite | UnixFileMode.GroupExecute |
+                 UnixFileMode.OtherRead | UnixFileMode.OtherWrite | UnixFileMode.OtherExecute)) != 0)
+                throw new InvalidOperationException("Existing login receipt must have private file permissions.");
             receipt = JsonSerializer.Deserialize<LoginReceipt>(File.ReadAllText(path), SeedContractJson.Options)
                 ?? throw new InvalidOperationException("Invalid login receipt.");
             if (receipt.SchemaVersion != 1 || receipt.Username != username || receipt.Password.Length < 32)

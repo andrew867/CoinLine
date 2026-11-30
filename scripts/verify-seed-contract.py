@@ -6,6 +6,7 @@ are printed or passed to a subprocess.
 import json
 import argparse
 import os
+import stat
 import time
 import urllib.error
 import urllib.request
@@ -34,6 +35,9 @@ def verify():
     args = parser.parse_args()
     base = os.environ.get("COINLINE_SEED_API_URL", "http://127.0.0.1:15006")
     root = Path(os.environ.get("COINLINE_SEED_RECEIPTS", "/var/coinline/payloads/seed/receipts"))
+    if os.name == "posix" and (stat.S_IMODE(root.stat().st_mode) != 0o700 or
+                              stat.S_IMODE((root / "login.json").stat().st_mode) != 0o600):
+        raise RuntimeError("Interactive login receipt permissions are not private")
     receipt = json.loads((root / "login.json").read_text())
     report = json.loads((root / "seed-report.json").read_text())
     for attempt in range(60):
