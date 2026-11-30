@@ -8,6 +8,30 @@ namespace HostPlatform.Tests.Integration;
 [Collection("PostgreSQL integration")]
 public sealed class SeedExecutionEvidenceTests
 {
+    [Fact]
+    public void Version_two_receipts_keep_their_shape_and_startup_effects_require_version_three()
+    {
+        var console = new SeedExecutionReceipt(2, Guid.NewGuid(), "console-apply", null, new string('a', 64),
+            "partial-producer-observations", [], []);
+        SeedExecutionEvidence.Validate(console);
+        var original = SeedContractJson.Serialize(console);
+        Assert.DoesNotContain("credentialEffects", original);
+        Assert.Equal(original, SeedContractJson.Serialize(JsonSerializer.Deserialize<SeedExecutionReceipt>(original, SeedContractJson.Options)!));
+        var startup = console with
+        {
+            SchemaVersion = 3, EntryPoint = "api-startup",
+            Observations = [new("OperatorAccountBootstrap", "executed-unchanged", [], [])],
+            CredentialEffects = new(0, 0, 0, 0, true)
+        };
+        SeedExecutionEvidence.Validate(startup);
+        Assert.Throws<InvalidOperationException>(() => SeedExecutionEvidence.Validate(console with { CredentialEffects = startup.CredentialEffects }));
+        Assert.Throws<InvalidOperationException>(() => SeedExecutionEvidence.Validate(startup with { CredentialEffects = null }));
+        Assert.Throws<InvalidOperationException>(() => SeedExecutionEvidence.Validate(startup with { CredentialEffects = new(1, 0, 0, 0, true) }));
+        Assert.Throws<InvalidOperationException>(() => SeedExecutionEvidence.Validate(startup with { CredentialEffects = new(0, 0, 0, 0, false) }));
+        Assert.Throws<InvalidOperationException>(() => SeedExecutionEvidence.Validate(startup with { Observations = [] }));
+        Assert.Throws<InvalidOperationException>(() => SeedExecutionEvidence.Validate(startup with { UnobservedProducers = ["OperatorAccountBootstrap"] }));
+    }
+
     [PostgresIntegrationFact]
     public async Task Fresh_and_repeat_observe_real_predicates_and_keep_business_graph_unchanged()
     {

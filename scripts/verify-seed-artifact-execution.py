@@ -111,9 +111,24 @@ print(json.dumps(report))
         container(project + "-login", "python:3.12-slim", ["python", "/verify/verify-seed-contract.py"],
                   mounts=["type=volume,src=" + state + ",dst=/var/coinline/payloads", "type=bind,src=" + str(ROOT / "scripts") + ",dst=/verify,readonly"],
                   variables=["COINLINE_SEED_API_KEY", "COINLINE_SEED_API_URL"])
+        container(project + "-startup-report", image,
+                  ["--seed-command", "report", "--seed-directory", "/prepared/input", "--seed-receipts", "/var/coinline/payloads/seed/receipts"] + required,
+                  mounts, variables=common_env)
+        ordinary = receipt("startup")
+        startup = [row for row in ordinary["executionReceipts"] if row["entryPoint"] == "api-startup"]
+        if len(startup) != 1 or startup[0]["schemaVersion"] != 3 or startup[0]["sourceCommit"] != source or startup[0]["sourceInventorySha256"] != inventory:
+            raise RuntimeError("Ordinary API startup did not persist the checked source identity")
+        if startup[0]["credentialEffects"] != {"createdAccounts": 0, "changedCredentials": 0, "invalidatedSessionGenerations": 0,
+                                               "disabledAccounts": 0, "noCredentialRotation": True}:
+            raise RuntimeError("Ordinary API startup changed the declared interactive credential")
+        if len(ordinary["executionReceipts"]) != 3 or any(row not in ordinary["executionReceipts"] for row in repeated["executionReceipts"]):
+            raise RuntimeError("Startup did not retain both original console receipts")
+        if ordinary["mappings"] != repeated["mappings"] or ordinary["payloads"] != repeated["payloads"] or ordinary["drift"]:
+            raise RuntimeError("Ordinary startup changed the owned graph or payloads")
         print(json.dumps({"sourceCommit": source, "inventorySha256": inventory, "imageId": image_id,
                           "freshCompleteRecipe": "passed", "applyAndRepeatReceipts": "source-matched-and-preserved",
                           "conflictingApplyRefusedWithoutReceiptChange": True,
+                          "ordinaryApiStartupReceipt": "source-matched-no-credential-rotation",
                           "ownedRows": len(repeated["mappings"]), "payloads": len(repeated["payloads"]), "drift": len(repeated["drift"]),
                           "detachedLogin": "passed", "coverage": "partial-producer-observations", "retainedProject": project}))
     finally:

@@ -14,9 +14,15 @@ Console commands recover missing private execution files from committed database
 
 ## Coverage remains partial
 
+### Ordinary operator bootstrap
+
+Ordinary API startup emits a schema-3 receipt for the completed `OperatorAccountBootstrap` call before later seed producers and listeners. It records actual control-flow predicates, account membership and normalized account changes. Its credential effects count created accounts, created or replaced credential hashes, changed session generations and disabled accounts. `noCredentialRotation` is true only when no credential was created or replaced. The credential hashes remain in process memory for comparison and never enter a receipt. This scope reads account rows independently of the size of call and transaction history.
+
+Schema-2 console receipts omit the new credential-effects property and keep their original representation. Schema 3 requires the bootstrap observation and consistent effect counts. Reports, export and private execution-file recovery preserve both versions. A completed bootstrap receipt describes that producer call; later startup can still fail independently. Bootstrap failure/rollback observations, remaining development and retired-credential branch cases, explicit reset observations and post-commit private-delivery outcomes remain separate acceptance gates.
+
 `coverageStatus` is deliberately `partial-producer-observations`. `unobservedProducers` lists declared producers that were not called in that run; it does not mean their predicates were evaluated or that an omitted entrypoint ran. The console command returns before ordinary API bootstrap and listeners. It does not claim to have run `OperatorAccountBootstrap`.
 
-These observations do not yet close DISC-04. Full source-symbol/branch-to-contract linkage, guarded calls not reached, importer collision/reference outcomes, runtime catalogue and fixture classification, ordinary bootstrap and explicit credential-reset observations, branch coverage enforcement and the complete recipe matrix remain required. A regenerated source lock cannot substitute for those cases. Native terminal and payment behavior remain separate gates.
+These observations do not yet close DISC-04. Full source-symbol/branch-to-contract linkage, guarded calls not reached, importer collision/reference outcomes, runtime catalogue and fixture classification, remaining bootstrap branch/failure cases and explicit credential-reset observations, branch coverage enforcement and the complete recipe matrix remain required. A regenerated source lock cannot substitute for those cases. Native terminal and payment behavior remain separate gates.
 
 ## Verification
 
