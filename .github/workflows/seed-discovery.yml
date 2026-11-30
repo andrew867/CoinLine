@@ -1,0 +1,21 @@
+name: Seed source discovery
+on:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  reviewed-startup-inputs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "9.0.x"
+      - name: Check discovery regression cases
+        run: dotnet test backend/tools/HostPlatform.Tools.SeedDiscovery.Tests/HostPlatform.Tools.SeedDiscovery.Tests.csproj -c Release --logger "console;verbosity=normal"
+      - name: Verify reviewed source and startup inputs
+        run: dotnet run --project backend/tools/HostPlatform.Tools.SeedDiscovery -c Release --no-build -- verify . fixtures/seed-discovery/v1.lock.json
+      - name: Prove an extra write to an existing entity fails discovery
+        run: python scripts/verify-seed-discovery.py
