@@ -25,6 +25,7 @@ public static class OperatorAccountBootstrap
             var configured = ReadConfigured(configuration, "COINLINE_DEV_OPERATOR_PASSWORD", "Security:DevelopmentOperatorPassword");
             var generated = !SeedExecutionEvidence.Decide(evidence, "configured-development-credential", !string.IsNullOrWhiteSpace(configured));
             var password = generated ? Convert.ToHexString(RandomNumberGenerator.GetBytes(24)) : configured!;
+            evidence?.BootstrapStage("credential-validation");
             ValidatePassword(password);
             if (demo == null)
             {
@@ -37,9 +38,13 @@ public static class OperatorAccountBootstrap
                 demo.SessionGeneration++;
                 demo.Enabled = true;
             }
+            evidence?.BootstrapStage("account-write");
             await db.SaveChangesAsync(ct);
             if (generated)
+            {
+                evidence?.BootstrapStage("credential-delivery");
                 Console.WriteLine($"Development operator password (shown only when created or rotated): {password}");
+            }
             return;
         }
 
@@ -52,6 +57,7 @@ public static class OperatorAccountBootstrap
             !string.IsNullOrWhiteSpace(bootstrapName) || !string.IsNullOrWhiteSpace(bootstrapPassword));
         if (!validAdmin && requested)
         {
+            evidence?.BootstrapStage("credential-validation");
             if (bootstrapName == null || bootstrapName.Length is < 2 or > 64 || bootstrapName != bootstrapName.Trim() ||
                 bootstrapName.Any(char.IsControl) || bootstrapName == DevelopmentUsername)
                 throw new InvalidOperationException("Configure an explicit bootstrap administrator username distinct from the development account.");
@@ -63,12 +69,17 @@ public static class OperatorAccountBootstrap
         }
         if (SeedExecutionEvidence.Decide(evidence, "retired-enabled", retired && demo!.Enabled))
         {
+            evidence?.BootstrapStage("credential-validation");
             if (!validAdmin && !environment.IsDevelopment())
                 throw new InvalidOperationException("A retired demo administrator is present. Configure an explicit replacement bootstrap administrator before startup.");
-            demo.Enabled = false;
+            demo!.Enabled = false;
             demo.SessionGeneration++;
         }
-        if (db.ChangeTracker.HasChanges()) await db.SaveChangesAsync(ct);
+        if (db.ChangeTracker.HasChanges())
+        {
+            evidence?.BootstrapStage("account-write");
+            await db.SaveChangesAsync(ct);
+        }
     }
 
     private static string? ReadConfigured(IConfiguration configuration, string env, string key) =>

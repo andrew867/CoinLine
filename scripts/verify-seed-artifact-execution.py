@@ -1,5 +1,7 @@
 """Verify source-stamped execution receipts on fresh PostgreSQL and retained storage."""
+import argparse
 import hashlib
+import ipaddress
 import json
 import os
 from pathlib import Path
@@ -12,6 +14,12 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--subnet", help="An unused private IPv4 /28 for the isolated qualification network")
+    args = parser.parse_args()
+    subnet = ipaddress.ip_network(args.subnet, strict=True) if args.subnet else None
+    if subnet is not None and (subnet.version != 4 or not subnet.is_private or subnet.prefixlen != 28):
+        parser.error("Use an unused private IPv4 /28; existing networks are never changed")
     source = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
     if subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT, text=True).strip():
         raise RuntimeError("Use the committed qualification checkout")
@@ -46,12 +54,15 @@ def main():
         result = subprocess.run(command + [selected_image] + arguments, cwd=ROOT, env=environment, capture_output=True, text=True)
         if refusal is not None:
             if result.returncode == 0 or refusal not in result.stdout + result.stderr:
-                raise RuntimeError("The actual apply source-mismatch control did not refuse for its expected reason")
+                raise RuntimeError("The actual controlled operation did not refuse for its expected reason")
         else:
             result.check_returncode()
         return result
 
-    run(["docker", "network", "create", network], stdout=subprocess.DEVNULL)
+    network_command = ["docker", "network", "create"]
+    if subnet is not None:
+        network_command += ["--subnet", str(subnet)]
+    run(network_command + [network], stdout=subprocess.DEVNULL)
     common_env = ["COINLINE_OPERATOR_TOKEN_KEY", "COINLINE_API_KEYS", "COINLINE_NCC_LISTEN", "ASPNETCORE_ENVIRONMENT",
                   "ASPNETCORE_URLS", "Platform__Seed__EnableDemoData", "SipModem__Enabled", "Logging__LogLevel__Default", "ConnectionStrings__Default"]
     mounts = ["type=volume,src=" + state + ",dst=/var/coinline/payloads", "type=volume,src=" + inputs + ",dst=/prepared,readonly"]
@@ -59,7 +70,7 @@ def main():
                 "--seed-expected-inventory-sha256", inventory]
     apply = ["--seed-command", "apply", "--seed-directory", "/prepared/input", "--seed-receipts", "/var/coinline/payloads/seed/receipts"] + required
 
-    def receipt(label):
+    def receipt(label, selected_state=None):
         program = """import hashlib,json,pathlib,stat
 r=pathlib.Path('/state/seed/receipts'); report=json.loads((r/'seed-report.json').read_text())
 assert stat.S_IMODE(r.stat().st_mode)==0o700
@@ -70,20 +81,24 @@ for item in report['executionReceipts']:
 print(json.dumps(report))
 """
         output = container(project + "-read-" + label, "python:3.12-slim", ["python", "-c", program],
-                           mounts=["type=volume,src=" + state + ",dst=/state,readonly"])
+                           mounts=["type=volume,src=" + (selected_state or state) + ",dst=/state,readonly"])
         return json.loads(output.stdout)
+
+    def start_database(name, alias):
+        container(name, "postgres:16-alpine", [], detached=True, alias=alias,
+                  variables=["POSTGRES_PASSWORD", "POSTGRES_USER", "POSTGRES_DB"],
+                  mounts=["type=volume,src=" + name + "-data,dst=/var/lib/postgresql/data"])
+        deadline = time.monotonic() + 45
+        while subprocess.run(["docker", "exec", name, "pg_isready", "-h", "127.0.0.1", "-U", "coinline", "-d", "coinline"], capture_output=True).returncode:
+            if time.monotonic() >= deadline:
+                raise RuntimeError("The fresh PostgreSQL service did not become ready")
+            time.sleep(0.5)
 
     try:
         container(project + "-prepare", "python:3.12-slim", ["python", "/repo/scripts/prepare-complete-seed.py", "--output", "/prepared/input", "--owner-uid", "10001", "--owner-gid", "10001"],
                   mounts=["type=bind,src=" + str(ROOT) + ",dst=/repo,readonly", "type=volume,src=" + inputs + ",dst=/prepared"])
-        container(database, "postgres:16-alpine", [], detached=True, alias="postgres",
-                  variables=["POSTGRES_PASSWORD", "POSTGRES_USER", "POSTGRES_DB"], mounts=["type=volume,src=" + project + "-database,dst=/var/lib/postgresql/data"])
         # The role/database are created by the normal PostgreSQL entry point.
-        deadline = time.monotonic() + 45
-        while subprocess.run(["docker", "exec", database, "pg_isready", "-h", "127.0.0.1", "-U", "coinline", "-d", "coinline"], capture_output=True).returncode:
-            if time.monotonic() >= deadline:
-                raise RuntimeError("The fresh PostgreSQL service did not become ready")
-            time.sleep(0.5)
+        start_database(database, "postgres")
         container(project + "-apply", image, apply, mounts, variables=common_env)
         initial = receipt("apply")
         executions = initial["executionReceipts"]
@@ -125,10 +140,72 @@ print(json.dumps(report))
             raise RuntimeError("Startup did not retain both original console receipts")
         if ordinary["mappings"] != repeated["mappings"] or ordinary["payloads"] != repeated["payloads"] or ordinary["drift"]:
             raise RuntimeError("Ordinary startup changed the owned graph or payloads")
+
+        # The declared seed administrator already exists. Development bootstrap
+        # separately validates its absent development account before seed writes.
+        environment.update(ASPNETCORE_ENVIRONMENT="Development", COINLINE_DEV_OPERATOR_PASSWORD="short")
+        try:
+            container(project + "-refused-bootstrap", image, required, mounts,
+                      variables=common_env + ["COINLINE_DEV_OPERATOR_PASSWORD"],
+                      refusal="at least 12 characters")
+        finally:
+            environment["ASPNETCORE_ENVIRONMENT"] = "Production"
+            environment.pop("COINLINE_DEV_OPERATOR_PASSWORD", None)
+        report_arguments = ["--seed-command", "report", "--seed-directory", "/prepared/input",
+                            "--seed-receipts", "/var/coinline/payloads/seed/receipts"] + required
+        container(project + "-failure-report", image, report_arguments, mounts, variables=common_env)
+        failed_report = receipt("bootstrap-failure")
+        failures = [row for row in failed_report["executionReceipts"] if row["entryPoint"] == "api-startup-failed"]
+        if len(failures) != 1:
+            raise RuntimeError("Failed API startup did not persist exactly one failure receipt")
+        failure = failures[0]
+        if (failure["schemaVersion"] != 4 or failure["sourceCommit"] != source or failure["sourceInventorySha256"] != inventory
+                or failure["bootstrapFailure"] != {"stage": "credential-validation", "persistedAccountChanges": False}
+                or failure["credentialEffects"] != startup[0]["credentialEffects"]):
+            raise RuntimeError("Failed bootstrap receipt differs from its actual source or persisted effects")
+        if (failed_report["mappings"] != ordinary["mappings"] or failed_report["payloads"] != ordinary["payloads"]
+                or failed_report["drift"] or failed_report["unownedRows"] != ordinary["unownedRows"]
+                or len(failed_report["executionReceipts"]) != len(ordinary["executionReceipts"]) + 1
+                or any(row not in failed_report["executionReceipts"] for row in ordinary["executionReceipts"])):
+            raise RuntimeError("Failed bootstrap changed the graph, runtime rows or earlier receipts")
+
+        export_path = "/var/coinline/payloads/seed/export-after-failure"
+        container(project + "-export-failure", image,
+                  ["--seed-command", "export", "--seed-directory", export_path,
+                   "--seed-receipts", "/var/coinline/payloads/seed/receipts"] + required,
+                  mounts, variables=common_env)
+        imported_state = project + "-imported-state"
+        start_database(project + "-import-postgres", "postgres-import")
+        environment["ConnectionStrings__Default"] = environment["ConnectionStrings__Default"].replace("Host=postgres;", "Host=postgres-import;", 1)
+        imported_mounts = ["type=volume,src=" + imported_state + ",dst=/var/coinline/payloads",
+                           "type=volume,src=" + state + ",dst=/source,readonly"]
+        container(project + "-import", image,
+                  ["--seed-command", "apply", "--seed-directory", "/source/seed/export-after-failure",
+                   "--seed-receipts", "/var/coinline/payloads/seed/receipts"] + required,
+                  imported_mounts, variables=common_env)
+        imported = receipt("import", imported_state)
+        if (imported["payloads"] != failed_report["payloads"] or imported["drift"]
+                or [row["logicalId"] for row in imported["mappings"]] != [row["logicalId"] for row in failed_report["mappings"]]
+                or any(row not in imported["executionReceipts"] for row in failed_report["executionReceipts"])
+                or len(imported["executionReceipts"]) != len(failed_report["executionReceipts"]) + 1
+                or len([row for row in imported["executionReceipts"] if row["entryPoint"] == "console-import"]) != 1):
+            raise RuntimeError("Export/reimport changed the graph, payloads or actual failure receipt")
+        if not any(left["runtimeId"] != right["runtimeId"] for left, right in zip(failed_report["mappings"], imported["mappings"])):
+            raise RuntimeError("Fresh import did not remap any runtime identities")
+        container(project + "-import-api", image, required, imported_mounts,
+                  detached=True, variables=common_env, alias="api-import")
+        environment["COINLINE_SEED_API_URL"] = "http://api-import:5006"
+        container(project + "-import-login", "python:3.12-slim", ["python", "/verify/verify-seed-contract.py"],
+                  mounts=["type=volume,src=" + imported_state + ",dst=/var/coinline/payloads",
+                          "type=bind,src=" + str(ROOT / "scripts") + ",dst=/verify,readonly"],
+                  variables=["COINLINE_SEED_API_KEY", "COINLINE_SEED_API_URL"])
         print(json.dumps({"sourceCommit": source, "inventorySha256": inventory, "imageId": image_id,
                           "freshCompleteRecipe": "passed", "applyAndRepeatReceipts": "source-matched-and-preserved",
                           "conflictingApplyRefusedWithoutReceiptChange": True,
                           "ordinaryApiStartupReceipt": "source-matched-no-credential-rotation",
+                          "failedApiStartupReceipt": "source-matched-no-persisted-account-change",
+                          "failureExportReimport": "preserved-with-runtime-identities-remapped",
+                          "importedDetachedLogin": "passed",
                           "ownedRows": len(repeated["mappings"]), "payloads": len(repeated["payloads"]), "drift": len(repeated["drift"]),
                           "detachedLogin": "passed", "coverage": "partial-producer-observations", "retainedProject": project}))
     finally:
