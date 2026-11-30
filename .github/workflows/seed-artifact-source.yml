@@ -1,0 +1,22 @@
+name: Seed artifact source
+on:
+  pull_request:
+    paths: ["backend/**", "docker/**", "fixtures/seed-discovery/**", "scripts/verify-seed-artifact-source.py", ".github/workflows/seed-artifact-source.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  artifact-source:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "9.0.x"
+      - name: Verify source identities and the reviewed inventory
+        run: |
+          dotnet test backend/tests/HostPlatform.Tests.Unit/HostPlatform.Tests.Unit.csproj -c Release --filter FullyQualifiedName~SeedArtifactIdentityTests
+          dotnet run --project backend/tools/HostPlatform.Tools.SeedDiscovery -c Release -- verify . fixtures/seed-discovery/v1.lock.json
+      - name: Compare actual container metadata and reject missing or conflicting release inputs
+        run: python scripts/verify-seed-artifact-source.py

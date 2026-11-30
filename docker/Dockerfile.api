@@ -1,10 +1,16 @@
 # syntax=docker/dockerfile:1
 FROM mcr.microsoft.com/dotnet/sdk:9.0 AS build
+ARG COINLINE_SOURCE_COMMIT
 WORKDIR /src
 COPY backend ./backend
 COPY fixtures/seed-discovery/v1.lock.json ./fixtures/seed-discovery/v1.lock.json
 WORKDIR /src/backend
-RUN dotnet publish src/HostPlatform.Api/HostPlatform.Api.csproj -c Release -o /app/publish /p:UseAppHost=false
+RUN if [ -n "$COINLINE_SOURCE_COMMIT" ]; then \
+      test "${#COINLINE_SOURCE_COMMIT}" -eq 40 && \
+      ! printf '%s' "$COINLINE_SOURCE_COMMIT" | grep -q '[^a-fA-F0-9]' || exit 1; \
+    fi && \
+    dotnet publish src/HostPlatform.Api/HostPlatform.Api.csproj -c Release -o /app/publish \
+      /p:UseAppHost=false "/p:SourceRevisionId=$COINLINE_SOURCE_COMMIT"
 
 FROM mcr.microsoft.com/dotnet/aspnet:9.0 AS runtime
 WORKDIR /app
