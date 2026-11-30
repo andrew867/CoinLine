@@ -10,7 +10,7 @@
     {"path":".github/workflows/docs.yml","sha256":"a3e1ac04cc148e7f83f297fe3cac50631d75d41918b22b4498bf6411a5490e8e","branches":0,"mutations":0,"calls":[],"methods":[]},
     {"path":".github/workflows/public-language.yml","sha256":"37198b6857527868768d88e0396c9662e4243ab15a19f6d07cd1bc265ea41b3f","branches":0,"mutations":0,"calls":[],"methods":[]},
     {"path":".github/workflows/seed-artifact-source.yml","sha256":"5aa90b1c0b7f536626a93d656f6e6d5ead257c931ca134134164a3c109587e06","branches":0,"mutations":0,"calls":[],"methods":[]},
-    {"path":".github/workflows/seed-contract.yml","sha256":"df4eeeb779e60d38ac83a55d0b15620c78eb8dae022991784484db7212e448da","branches":0,"mutations":0,"calls":[],"methods":[]},
+    {"path":".github/workflows/seed-contract.yml","sha256":"d6d98f863eff84212d7d2ba802d68f6e9a3fb7438289265484013bc2c06bd9db","branches":0,"mutations":0,"calls":[],"methods":[]},
     {"path":".github/workflows/seed-discovery.yml","sha256":"57cadda861afa3e4f542a644ecfc8c84d121210c3a39d6fed5d3e9a652ae5ec5","branches":0,"mutations":0,"calls":[],"methods":[]},
     {"path":".github/workflows/web.yml","sha256":"c05c8620c552bb1b1496a3d1f597edf58824253bc4bd8346bd85c47f74582c4c","branches":0,"mutations":0,"calls":[],"methods":[]},
     {"path":"backend/.config/dotnet-tools.json","sha256":"6b79a347f11967062a799b52174a898c89860952954e22ecb8832c85e785934a","branches":0,"mutations":0,"calls":[],"methods":[]},
