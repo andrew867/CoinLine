@@ -6,7 +6,7 @@ The contract's ShadyBank binding is `v0.1.0-alpha.1`, source commit `4fb8fc3f78c
 
 ## Independent acceptance project
 
-Set a new database password and independent operator signing key in the private environment. Start a new Compose project using `docker/compose.seed-contract.yml`:
+Set `COINLINE_SEED_DB_PASSWORD`, `COINLINE_OPERATOR_TOKEN_KEY` (at least 32 characters) and `COINLINE_SEED_API_KEY` independently in the private environment. The production API-key requirement remains enabled. Start a new Compose project using `docker/compose.seed-contract.yml`:
 
 ```sh
 docker compose -p coinline-seed-lab -f docker/compose.seed-contract.yml up -d --build

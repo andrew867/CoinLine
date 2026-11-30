@@ -2,6 +2,7 @@
 x-seed-environment: &seed-environment
   ASPNETCORE_ENVIRONMENT: Production
   COINLINE_OPERATOR_TOKEN_KEY: ${COINLINE_OPERATOR_TOKEN_KEY:?Configure an independent seed acceptance signing key}
+  COINLINE_API_KEYS: ${COINLINE_SEED_API_KEY:?Configure an independent API key}
   ConnectionStrings__Default: Host=postgres;Port=5432;Database=coinline;Username=coinline;Password=${COINLINE_SEED_DB_PASSWORD:?Configure an independent database password}
   Platform__Seed__EnableDemoData: "true"
   SipModem__Enabled: "false"
@@ -55,6 +56,7 @@ services:
     entrypoint: ["python", "/verify/verify-seed-contract.py"]
     environment:
       COINLINE_SEED_API_URL: http://api:5006
+      COINLINE_SEED_API_KEY: ${COINLINE_SEED_API_KEY:?Configure an independent API key}
     depends_on:
       api:
         condition: service_started

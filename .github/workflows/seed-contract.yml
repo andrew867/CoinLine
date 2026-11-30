@@ -6,6 +6,27 @@ on:
 permissions:
   contents: read
 jobs:
+  graph-postgres:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: seedtest
+          POSTGRES_PASSWORD: synthetic-seed-postgres-only
+          POSTGRES_DB: seedtest
+        ports: ["5432/tcp"]
+        options: --health-cmd "pg_isready -U seedtest -d seedtest" --health-interval 2s --health-timeout 3s --health-retries 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "9.0.x"
+      - name: Verify seed ownership and binary export against real PostgreSQL
+        env:
+          COINLINE_POSTGRES_AUTH_TEST_CONNECTION: Host=127.0.0.1;Port=${{ job.services.postgres.ports[5432] }};Database=seedtest;Username=seedtest;Password=synthetic-seed-postgres-only
+        run: dotnet test backend/tests/HostPlatform.Tests.Integration/HostPlatform.Tests.Integration.csproj -c Release --filter FullyQualifiedName~SeedContractTests --logger "console;verbosity=normal"
   detached-compose:
     runs-on: ubuntu-latest
     timeout-minutes: 20
@@ -13,6 +34,7 @@ jobs:
       COMPOSE_PROJECT_NAME: coinline-seed-ci
       COINLINE_OPERATOR_TOKEN_KEY: synthetic-seed-ci-independent-signing-key
       COINLINE_SEED_DB_PASSWORD: synthetic-seed-ci-database
+      COINLINE_SEED_API_KEY: synthetic-seed-ci-private-api-key
     steps:
       - uses: actions/checkout@v4
       - name: Empty-volume detached startup and real login

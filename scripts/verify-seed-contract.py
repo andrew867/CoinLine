@@ -14,6 +14,7 @@ from pathlib import Path
 
 def request(base, path, data=None, token=None):
     headers = {"Content-Type": "application/json"}
+    headers["X-API-Key"] = os.environ["COINLINE_SEED_API_KEY"]
     if token:
         headers["Authorization"] = "Bearer " + token
     request = urllib.request.Request(
