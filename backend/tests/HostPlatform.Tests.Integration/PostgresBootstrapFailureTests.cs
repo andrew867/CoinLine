@@ -1,6 +1,7 @@
 using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text;
+using HostPlatform.Api.Security;
 using HostPlatform.Infrastructure;
 using HostPlatform.Infrastructure.Persistence;
 using Microsoft.AspNetCore.Hosting;
@@ -92,6 +93,52 @@ public sealed class PostgresBootstrapFailureTests
         Assert.Equal(0, await clean.Customers.CountAsync());
     }
 
+    [PostgresIntegrationFact]
+    public async Task Actual_failed_startup_receipt_survives_export_and_import_without_business_drift()
+    {
+        var connection = await CreateDatabase();
+        await using var source = Context(connection);
+        await DatabaseBaseline.MigrateAsync(source);
+        var directory = Path.Combine(Path.GetTempPath(), "coinline-bootstrap-export", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        var recipe = new SeedContractManifest { GraphIdentityVersion = 2 };
+        await SeedContractService.ApplyAsync(source, recipe, directory,
+            ct => SeedContractCommand.ProvisionAsync(source, recipe.InteractiveUsername, Path.Combine(directory, "login.json"), false, ct));
+        var baseline = await SeedContractService.ReportAsync(source);
+
+        // Development validates its absent account independently of the declared
+        // seed administrator. The failure must preserve the existing owned graph.
+        await using (var factory = Factory(connection, "unused-bootstrap-admin", "short", development: true))
+        {
+            var error = Assert.ThrowsAny<Exception>(() => factory.CreateClient());
+            Assert.Contains("at least 12 characters", error.ToString(), StringComparison.Ordinal);
+        }
+        var failed = await Failure(source);
+        var encoded = SeedContractJson.Serialize(failed);
+        var afterFailure = await SeedContractService.ReportAsync(source);
+        Assert.Equal(baseline.Mappings, afterFailure.Mappings);
+        Assert.Equal(baseline.Payloads, afterFailure.Payloads);
+        Assert.Empty(afterFailure.Drift);
+        Assert.Equal(new SeedCredentialEffects(0, 0, 0, 0, true), failed.CredentialEffects);
+        var export = Path.Combine(directory, "failed-startup-export");
+        await SeedContractService.ExportAsync(source, export);
+        var manifest = SeedContractFiles.ReadManifest(export);
+        Assert.Equal(encoded, SeedContractJson.Serialize(Assert.Single(manifest.ExecutionReceipts,
+            row => row.RunId == failed.RunId)));
+        Assert.DoesNotContain("short", File.ReadAllText(Path.Combine(export, "manifest.json")));
+
+        await using var destination = await SeedContractTests.Harness.CreateAsync();
+        await destination.Apply(manifest, export);
+        var imported = await SeedContractService.ReportAsync(destination.Db);
+        Assert.Equal(encoded, SeedContractJson.Serialize(Assert.Single(imported.ExecutionReceipts,
+            row => row.RunId == failed.RunId)));
+        Assert.Empty(imported.Drift);
+        Assert.Empty(imported.UnownedRows);
+        Assert.Equal(baseline.Mappings.Select(row => row.LogicalId), imported.Mappings.Select(row => row.LogicalId));
+        Assert.Equal(baseline.Payloads, imported.Payloads);
+        Assert.Contains(imported.ExecutionReceipts, row => row.EntryPoint == "console-import");
+    }
+
     private sealed class RefuseGeneratedCredentialOutput(TextWriter original) : TextWriter
     {
         public bool Fired { get; private set; }
@@ -111,15 +158,16 @@ public sealed class PostgresBootstrapFailureTests
     private static HostPlatformDbContext Context(string connection) =>
         new(new DbContextOptionsBuilder<HostPlatformDbContext>().UseNpgsql(connection).Options);
 
-    private static WebApplicationFactory<Program> Factory(string connection, string username, string password) =>
-        new WebApplicationFactory<Program>().WithWebHostBuilder(web => web.UseEnvironment("Production")
+    private static WebApplicationFactory<Program> Factory(string connection, string username, string password, bool development = false) =>
+        new WebApplicationFactory<Program>().WithWebHostBuilder(web => web.UseEnvironment(development ? "Development" : "Production")
             .UseSetting("ConnectionStrings:Default", connection)
             .UseSetting("Security:OperatorTokenKey", TestOperatorAuthentication.SigningKey)
             .UseSetting("Security:Mode", "Token")
             .UseSetting("COINLINE_BOOTSTRAP_ADMIN_USERNAME", username)
             .UseSetting("COINLINE_BOOTSTRAP_ADMIN_PASSWORD", password)
+            .UseSetting("COINLINE_DEV_OPERATOR_PASSWORD", development ? password : "")
             .UseSetting("Observability:MetricsEnabled", "false")
-            .UseSetting("Platform:Seed:EnableDemoData", "false"));
+            .UseSetting("Platform:Seed:EnableDemoData", development ? "true" : "false"));
 
     private static async Task<SeedExecutionReceipt> Failure(HostPlatformDbContext db)
     {
