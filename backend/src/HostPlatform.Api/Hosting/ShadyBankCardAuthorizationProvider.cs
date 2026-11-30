@@ -29,8 +29,8 @@ internal sealed class ShadyBankCardAuthorizationProvider(HostPlatformDbContext d
     public async ValueTask<NccCardAuthorizationDecision> AuthorizeAsync(Guid terminalId,
         ReadOnlyMemory<byte> protectedRequest, CancellationToken cancellationToken)
     {
-        if (!SyntheticLabCardAuthorizationProvider.TryIdentifyFixture(protectedRequest.Span, out var messageType, out var destination, out var sequence))
-            return Decline(new("fixture_not_recognized"));
+        if (!SyntheticLabCardAuthorizationProvider.TryIdentifyFixture(protectedRequest.Span, out var messageType, out var destination, out var sequence, out var reason))
+            return Decline(new(reason, CallSequence: reason == "fixture_not_recognized" ? null : sequence));
         var bank = options.Value.ShadyBankAuthorization;
         if (bank?.Enabled != true) return Decline(new("binding_not_found"));
         var endpoint = ShadyBankAuthorizationClient.Validate(bank);

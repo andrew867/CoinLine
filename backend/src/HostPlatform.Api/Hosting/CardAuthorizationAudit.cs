@@ -31,7 +31,7 @@ internal static class CardAuthorizationAudit
     private static readonly HashSet<string> BankRateSources = ["native_quote", "authorization_only"];
     private static readonly HashSet<string> Reasons =
     [
-        "fixture_not_recognized", "binding_not_found", "account_not_eligible", "quote_missing",
+        "fixture_not_recognized", "destination_missing", "destination_not_supported", "binding_not_found", "account_not_eligible", "quote_missing",
         "quote_not_eligible", "insufficient_balance", "quote_already_used", "approved", "bank_approved", "bank_declined"
     ];
 

@@ -95,6 +95,10 @@ public sealed class PostgresSyntheticAuthorizationTests
         var unknown = request.ToArray();
         unknown[13] ^= 1;
         await Denied(wireId, unknown);
+        var preDial = request.ToArray(); preDial.AsSpan(2, 10).Fill(0xFF);
+        await Denied(wireId, preDial);
+        var incomplete = preDial.ToArray(); incomplete[2] = 0x3F;
+        await Denied(wireId, incomplete);
 
         await Quote();
         var approved = await Exchange(wireId, request);
@@ -142,6 +146,8 @@ public sealed class PostgresSyntheticAuthorizationTests
         Assert.Single(history.Where(row => Value(row, "outcome") == "unknown"));
         Assert.Single(history.Where(row => Value(row, "reason") == "quote_missing"));
         Assert.Single(history.Where(row => Value(row, "reason") == "fixture_not_recognized"));
+        Assert.Single(history.Where(row => Value(row, "reason") == "destination_missing"));
+        Assert.Single(history.Where(row => Value(row, "reason") == "destination_not_supported"));
         Assert.Single(history.Where(row => Value(row, "reason") == "quote_already_used"));
         Assert.Single(history.Where(row => Value(row, "reason") == "insufficient_balance"));
         Assert.All(history.Where(row => Value(row, "outcome") == "approved"), row =>

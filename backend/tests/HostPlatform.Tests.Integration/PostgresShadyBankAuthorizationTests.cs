@@ -105,6 +105,12 @@ public sealed class PostgresShadyBankAuthorizationTests
         Assert.Equal(1, (await Exchange(otherId, request))[1]); // no binding
         var unknown = request.ToArray(); unknown[13] ^= 1;
         Assert.Equal(1, (await Exchange(wireId, unknown))[1]);
+        var preDial = request.ToArray(); preDial.AsSpan(2, 10).Fill(0xFF);
+        Assert.Equal(1, (await Exchange(wireId, preDial))[1]);
+        var unknownPreDial = preDial.ToArray(); unknownPreDial[13] ^= 1;
+        Assert.Equal(1, (await Exchange(wireId, unknownPreDial))[1]);
+        var incomplete = preDial.ToArray(); incomplete[2] = 0x3F;
+        Assert.Equal(1, (await Exchange(wireId, incomplete))[1]);
         Assert.Empty(bank.RequestIds);
 
         await Quote();
@@ -132,6 +138,11 @@ public sealed class PostgresShadyBankAuthorizationTests
         Assert.All(attempts, row => { Assert.Equal("shadybank", row.GetProperty("provider").GetString()); Assert.Equal(JsonValueKind.Null, row.GetProperty("cardAccountId").ValueKind); });
         foreach (var outcome in new[] { "approved", "declined", "provider_http_error", "provider_invalid_decision", "provider_timeout" })
             Assert.Contains(attempts, row => row.GetProperty("outcome").GetString() == outcome);
+        var missingDestination = Assert.Single(attempts, row => row.GetProperty("reason").GetString() == "destination_missing");
+        Assert.Equal(1, missingDestination.GetProperty("callSequence").GetInt32());
+        Assert.Equal("declined", missingDestination.GetProperty("outcome").GetString());
+        Assert.Single(attempts, row => row.GetProperty("reason").GetString() == "destination_not_supported");
+        Assert.Equal(2, attempts.Count(row => row.GetProperty("reason").GetString() == "fixture_not_recognized"));
         Assert.Contains(attempts, row => row.GetProperty("reason").GetString() == "quote_already_used");
         Assert.Contains(attempts, row => row.GetProperty("reason").GetString() == "bank_declined");
         await using (var scope = host.Services.CreateAsyncScope())

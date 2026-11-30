@@ -22,8 +22,8 @@ internal sealed class SyntheticLabCardAuthorizationProvider(
     public async ValueTask<NccCardAuthorizationDecision> AuthorizeAsync(Guid terminalId,
         ReadOnlyMemory<byte> protectedRequest, CancellationToken cancellationToken)
     {
-        if (!TryIdentifyFixture(protectedRequest.Span, out var messageType, out var destination, out var sequence))
-            return Decline(new("fixture_not_recognized"));
+        if (!TryIdentifyFixture(protectedRequest.Span, out var messageType, out var destination, out var sequence, out var reason))
+            return Decline(new(reason, CallSequence: reason == "fixture_not_recognized" ? null : sequence));
 
         var lab = options.Value.LabAuthorization;
         if (lab?.Enabled != true)
@@ -97,8 +97,13 @@ internal sealed class SyntheticLabCardAuthorizationProvider(
     }
 
     internal static bool TryIdentifyFixture(ReadOnlySpan<byte> data, out byte messageType, out string destination, out ushort sequence)
+        => TryIdentifyFixture(data, out messageType, out destination, out sequence, out _);
+
+    internal static bool TryIdentifyFixture(ReadOnlySpan<byte> data, out byte messageType, out string destination,
+        out ushort sequence, out string reason)
     {
         messageType = 0; destination = ""; sequence = 0;
+        reason = "fixture_not_recognized";
         // Only the observed formatted synthetic test request is supported.
         // Unformatted, unknown, wrong-length and other card data are denied.
         if (!((data.Length == 29 && data[0] == 1) || (data.Length == 39 && data[0] == 2 && (data[1] & 1) == 0))
@@ -108,7 +113,12 @@ internal sealed class SyntheticLabCardAuthorizationProvider(
         messageType = data[0];
         destination = DlogRateWire.DecodeBcd(data.Slice(2, 10));
         sequence = BinaryPrimitives.ReadUInt16LittleEndian(data[^2..]);
-        return destination.Length is 10 or 11;
+        if (destination.Length is 10 or 11)
+            return true;
+        // Identity is recognized, but this request cannot select a route or quote.
+        // Retain the same denial without logging digits or protected card fields.
+        reason = destination.Length == 0 ? "destination_missing" : "destination_not_supported";
+        return false;
     }
 
     internal static bool IsReservedDestination(string? value) =>
