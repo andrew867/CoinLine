@@ -1,0 +1,13 @@
+{
+  "schemaVersion": 1,
+  "bundleId": "coinline-demo-tables-v2-public.1",
+  "file": "coinline-demo-tables-v2-public.1.zip",
+  "length": 175051,
+  "sha256": "1068b438108b00e565f4093477bd9d9b597199725474739c60e75b8101eb9af7",
+  "contentManifest": "delivery-manifest.json",
+  "recordCount": 70,
+  "numberingOverlays": 2,
+  "defaultDrafts": 3,
+  "referenceDrafts": 17,
+  "qualification": "Complete configuration input; operational activation and native behavior are separate gates."
+}
