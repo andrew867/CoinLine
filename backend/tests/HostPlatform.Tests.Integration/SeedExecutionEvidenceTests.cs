@@ -123,4 +123,38 @@ public sealed class SeedExecutionEvidenceTests
         var evidence = new SeedExecutionEvidence();
         Assert.Throws<InvalidOperationException>(() => evidence.Decision("demo-enabled", true));
     }
+
+    [PostgresIntegrationFact]
+    public async Task Repeat_preserves_unowned_runtime_rows_and_ambiguous_unowned_seed_identities()
+    {
+        await using var test = await SeedContractTests.Harness.CreateAsync();
+        await test.Apply(new());
+        var baseline = await SeedContractService.ReportAsync(test.Db);
+        var call = new CallRecord { TerminalId = await test.Db.Terminals.Select(row => row.Id).SingleAsync(),
+            DialedDigits = "private-runtime-digits", StartedAtUtc = DateTime.UtcNow };
+        test.Db.CallRecords.Add(call);
+        foreach (var value in new[] { "private-runtime-detail-one", "private-runtime-detail-two" })
+            test.Db.AuditEvents.Add(new() { Category = "runtime-proof", Action = "same-identity", Resource = "runtime",
+                CorrelationId = "runtime", DetailJson = value });
+        await test.Db.SaveChangesAsync();
+        var auditIds = await test.Db.AuditEvents.Where(row => row.Category == "runtime-proof").OrderBy(row => row.Id)
+            .Select(row => new { row.Id, row.DetailJson }).ToArrayAsync();
+        await test.Apply(new());
+        var report = await SeedContractService.ReportAsync(test.Db);
+        Assert.Empty(report.Drift);
+        Assert.Equal(baseline.Mappings, report.Mappings); Assert.Equal(baseline.Payloads, report.Payloads);
+        Assert.Equal(1, report.UnownedRows[nameof(CallRecord)]); Assert.Equal(2, report.UnownedRows[nameof(AuditEvent)]);
+        Assert.Equal(call.Id, (await test.Db.CallRecords.SingleAsync()).Id);
+        Assert.Equal("private-runtime-digits", (await test.Db.CallRecords.SingleAsync()).DialedDigits);
+        Assert.Equal(auditIds, await test.Db.AuditEvents.Where(row => row.Category == "runtime-proof").OrderBy(row => row.Id)
+            .Select(row => new { row.Id, row.DetailJson }).ToArrayAsync());
+        Assert.All(Assert.Single(report.ExecutionReceipts, row => row.EntryPoint == "console-repeat").Observations,
+            row =>
+            {
+                Assert.Empty(row.Changes);
+                Assert.Contains(row.Membership, member => member.Entity == nameof(CallRecord) && member.Before == 1 && member.After == 1);
+            });
+        foreach (var value in new[] { "private-runtime-digits", "private-runtime-detail-one", "private-runtime-detail-two" })
+            Assert.DoesNotContain(value, SeedContractJson.Serialize(report));
+    }
 }

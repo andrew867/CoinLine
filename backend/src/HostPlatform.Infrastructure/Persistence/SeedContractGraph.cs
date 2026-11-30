@@ -135,6 +135,13 @@ public static class SeedContractGraph
         return SeedContractJson.Hash(new { record.Entity, values, record.References });
     }
 
+    internal static string RuntimeFingerprint(Row row)
+    {
+        var values = row.Type.GetProperties().Where(property => !property.IsPrimaryKey() && !HiddenFingerprint.Contains(property.Name))
+            .ToDictionary(property => property.Name, property => JsonSerializer.SerializeToElement(row.Read(property.Name), property.ClrType));
+        return SeedContractJson.Hash(new { Entity = row.Name, values });
+    }
+
     public static async Task ImportAsync(HostPlatformDbContext db, SeedContractManifest manifest, string root, CancellationToken ct)
     {
         var entries = new Dictionary<string, object>(StringComparer.Ordinal);

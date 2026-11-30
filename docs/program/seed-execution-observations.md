@@ -1,8 +1,10 @@
 # Observed seed producers
 
-The console seed command records actual producer calls and measured normalized row changes. Each successful apply, repeat or graph import commits a new `seed-execution` audit receipt in the same transaction as its work. Receipts contain a run UUID, console entrypoint, assembly source commit when available, embedded reviewed source-inventory digest, producer IDs, Boolean predicate observations and logical row identities with before/after hashes. They contain no raw field values, credentials, connection strings or payload bytes.
+The console seed command records actual producer calls and measured normalized row changes. Each successful apply, repeat or graph import commits a new schema-2 `seed-execution` audit receipt in the same transaction as its work. Receipts contain a run UUID, console entrypoint, assembly source commit when available, embedded reviewed source-inventory digest, producer IDs, Boolean predicate observations, entity membership counts and row identities with before/after hashes. They contain no raw field values, credentials, connection strings or payload bytes.
 
 The initial scopes cover DLOG and Craft catalogues, seed-session closure, maintenance examples, sample fleet/history, rating repair, card catalogue/balance repair, lab install set/assignment, the optional expanded importer, interactive provisioning and graph import. Conditions observed inside the methods distinguish existing data, absent prerequisites and missing rows. A status-only session repair is visible through a changed fingerprint even when its row count is unchanged. An unchanged producer is reported as `executed-unchanged`, which does not imply it was skipped.
+
+Snapshots measure every nonmetadata row, including unrelated runtime records and rows whose values do not define unique seed identities. Owned rows retain their seed logical mapping. Other rows have a hashed run-local row identity, counts and normalized content hash; `logicalId` is null when a unique seed mapping is unavailable. No runtime row is adopted into seed ownership merely to observe it. This distinction keeps a repeat usable after calls or operator-created duplicate labels while still measuring preservation. Source-level coverage remains partial even when all observed changes have logical mappings.
 
 ## Preservation and recovery
 
