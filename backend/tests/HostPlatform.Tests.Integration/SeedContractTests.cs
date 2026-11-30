@@ -45,6 +45,8 @@ public sealed class SeedContractTests
         Assert.Equal(firstRaw.Select(Convert.ToHexString), secondRaw.Select(Convert.ToHexString));
         Assert.Equal(await first.Db.CardAccounts.Select(row => row.Balance).ToArrayAsync(),
             await second.Db.CardAccounts.Select(row => row.Balance).ToArrayAsync());
+        Assert.Equal(await first.Db.Customers.Select(row => new { row.CreatedAtUtc, row.UpdatedAtUtc, row.CreatedBy, row.UpdatedBy }).ToArrayAsync(),
+            await second.Db.Customers.Select(row => new { row.CreatedAtUtc, row.UpdatedAtUtc, row.CreatedBy, row.UpdatedBy }).ToArrayAsync());
         await second.Apply(imported, export);
         var changed = imported.Records.Single(row => row.Entity == nameof(Customer));
         changed.Values["Name"] = JsonSerializer.SerializeToElement("Different input");
@@ -107,6 +109,20 @@ public sealed class SeedContractTests
         await Assert.ThrowsAsync<InvalidOperationException>(() => test.Apply(new()));
         await Assert.ThrowsAsync<InvalidOperationException>(() => SeedContractService.ExportAsync(test.Db,Path.Combine(test.Directory,"bad")));
         Assert.Equal(12.34m, (await test.Db.CardAccounts.SingleAsync()).Balance);
+    }
+
+    [PostgresIntegrationFact]
+    public async Task First_apply_refuses_an_existing_unmarked_database_without_adding_seed_data()
+    {
+        await using var test = await Harness.CreateAsync();
+        var existing = new Customer { Code = "EXISTING", Name = "Existing operator data" };
+        test.Db.Add(existing);
+        await test.Db.SaveChangesAsync();
+        await Assert.ThrowsAsync<InvalidOperationException>(() => test.Apply(new()));
+        Assert.Equal(existing.Id, (await test.Db.Customers.SingleAsync()).Id);
+        Assert.False(await test.Db.OperatorAccounts.AnyAsync());
+        Assert.False(await test.Db.DlogMessageTypes.AnyAsync());
+        Assert.Null(await SeedContractService.FindAsync(test.Db, default));
     }
 
     [PostgresIntegrationFact]

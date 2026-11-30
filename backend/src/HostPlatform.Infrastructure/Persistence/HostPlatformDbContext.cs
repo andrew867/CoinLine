@@ -653,6 +653,11 @@ public class HostPlatformDbContext : DbContext
         });
     }
 
+    // Only the versioned, empty-database seed importer uses this path. It restores
+    // the exported audit timestamps and actors rather than stamping a new event.
+    internal Task<int> SaveSeedImportAsync(CancellationToken cancellationToken = default) =>
+        base.SaveChangesAsync(cancellationToken);
+
     public override Task<int> SaveChangesAsync(CancellationToken cancellationToken = default)
     {
         var utc = DateTime.UtcNow;

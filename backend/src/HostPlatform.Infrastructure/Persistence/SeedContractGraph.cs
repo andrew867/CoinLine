@@ -145,9 +145,11 @@ public static class SeedContractGraph
             foreach (var (name, value) in record.Values)
             {
                 var property = type.FindProperty(name) ?? throw new InvalidOperationException("Unknown seed property.");
+                var foreignKey = type.GetForeignKeys().Any(f => f.Properties.Contains(property));
                 if (property.PropertyInfo == null || (property.IsPrimaryKey() && type.ClrType != typeof(DlogMessageType)) ||
-                    (type.ClrType == typeof(OperatorAccount) && MutableLogin.Contains(name)) || type.GetForeignKeys().Any(f => f.Properties.Contains(property)))
-                    throw new InvalidOperationException("Seed property must use its declared identity or reference.");
+                    (type.ClrType == typeof(OperatorAccount) && MutableLogin.Contains(name)) ||
+                    (foreignKey && (value.ValueKind != JsonValueKind.Null || !property.IsNullable)))
+                    throw new InvalidOperationException($"Seed field {record.Entity}.{name} must use its declared identity or reference.");
                 property.PropertyInfo.SetValue(entity, value.Deserialize(property.ClrType));
             }
             foreach (var (name, binary) in record.Binaries)
@@ -180,8 +182,8 @@ public static class SeedContractGraph
             }
             db.Add(entity);
         }
-        await db.SaveChangesAsync(ct);
+        await db.SaveSeedImportAsync(ct);
         foreach (var (entity, property, value) in deferred) property.PropertyInfo!.SetValue(entity, value);
-        await db.SaveChangesAsync(ct);
+        await db.SaveSeedImportAsync(ct);
     }
 }

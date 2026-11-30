@@ -81,6 +81,8 @@ public static class SeedContractCommand
 
     public static async Task ResetAsync(HostPlatformDbContext db, Guid request, string receipts, CancellationToken ct = default)
     {
+        if (request == Guid.Empty) throw new InvalidOperationException("A nonzero credential reset request is required.");
+        if (db.ChangeTracker.HasChanges()) throw new InvalidOperationException("Finish pending changes before resetting the declared login.");
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         await db.Database.ExecuteSqlRawAsync("SELECT pg_advisory_xact_lock(764622613901)", ct);
         var installed = await SeedContractService.FindAsync(db, ct) ?? throw new InvalidOperationException("No seed ownership is installed.");
