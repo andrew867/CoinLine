@@ -20,11 +20,22 @@ public sealed class IncomingCodeServerOptions
     public int SessionTimeoutSeconds { get; set; } = 14400;
     public int AckTimeoutMs { get; set; } = 12000;
     public int MaximumRetries { get; set; } = 10;
+    public IncomingCodePacket2CutpointOptions Packet2Cutpoint { get; set; } = new();
 
     internal bool IsValid => IPAddress.TryParse(BindAddress, out _) && Port is > 0 and <= 65535 &&
         MaximumConnections is >= 1 and <= 64 && RequestTimeoutSeconds is >= 1 and <= 300 &&
         ResponseTimeoutSeconds is >= 1 and <= 300 && SessionTimeoutSeconds is >= 1 and <= 21600 &&
-        AckTimeoutMs is >= 1 and <= 60000 && MaximumRetries is >= 0 and <= 20;
+        AckTimeoutMs is >= 1 and <= 60000 && MaximumRetries is >= 0 and <= 20 && Packet2Cutpoint?.IsValid == true;
+}
+
+/// <summary>Default-off qualification of one approved job's first incoming attempt.</summary>
+public sealed class IncomingCodePacket2CutpointOptions
+{
+    public const string SectionName = "IncomingCodeServer:Packet2Cutpoint";
+    public bool Enabled { get; set; }
+    public Guid JobId { get; set; }
+    public Guid ArmId { get; set; }
+    public bool IsValid => !Enabled || JobId != Guid.Empty && ArmId != Guid.Empty;
 }
 
 public sealed class IncomingCodeServerState
@@ -85,6 +96,7 @@ public sealed class IncomingCodeServer(IServiceScopeFactory scopes, IOptions<Inc
 
     private async Task HandleAsync(Socket socket, SemaphoreSlim slots, DlaAuthorizedSessionOptions options, CancellationToken ct)
     {
+        var sessionId = Guid.NewGuid();
         try
         {
             using (socket)
@@ -92,13 +104,17 @@ public sealed class IncomingCodeServer(IServiceScopeFactory scopes, IOptions<Inc
                 await using var io = new AcceptedTcpDuplexTransport(socket);
                 await using var scope = scopes.CreateAsyncScope();
                 var delivery = scope.ServiceProvider.GetRequiredService<IncomingCodeDeliveryService>();
-                var result = await delivery.ServeAsync(io, options, ct);
-                logger.LogInformation("Incoming code session ended: authorized {Authorized}, transport {Transport}, application response {Response}.",
-                    result.AuthorizationMatched, result.TransportCompleted, result.ApplicationResponseSeen);
+                var result = await delivery.ServeAsync(io, options, ct, sessionId);
+                logger.LogInformation("Incoming code session {SessionId} ended: authorized {Authorized}, transport {Transport}, application response {Response}.",
+                    sessionId, result.AuthorizationMatched, result.TransportCompleted, result.ApplicationResponseSeen);
             }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
         catch (Exception) { logger.LogWarning("Incoming code session ended unexpectedly; see durable job status."); }
-        finally { slots.Release(); }
+        finally
+        {
+            logger.LogInformation("Incoming code TCP session {SessionId} disposed.", sessionId);
+            slots.Release();
+        }
     }
 }

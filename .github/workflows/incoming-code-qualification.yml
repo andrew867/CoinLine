@@ -1,0 +1,39 @@
+name: Incoming code qualification
+on:
+  pull_request:
+    paths: ["backend/**", "scripts/verify-dla-handler-results.py", ".github/workflows/incoming-code-qualification.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  registered-job-postgres-tcp:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: dlatest
+          POSTGRES_PASSWORD: synthetic-dla-postgres-only
+          POSTGRES_DB: dlatest
+        ports: ["5432/tcp"]
+        options: --health-cmd "pg_isready -U dlatest -d dlatest" --health-interval 2s --health-timeout 3s --health-retries 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "9.0.x"
+      - name: Verify code protocol and authorized session outcomes
+        run: dotnet test backend/tests/HostPlatform.Tests.Unit/HostPlatform.Tests.Unit.csproj -c Release --filter "FullyQualifiedName~DlaAuthorizedCodeServerSessionTests|FullyQualifiedName~DlaCodeServerProtocolTests" --logger "console;verbosity=normal"
+      - name: Verify registered jobs through real PostgreSQL and TCP
+        env:
+          COINLINE_POSTGRES_AUTH_TEST_CONNECTION: Host=127.0.0.1;Port=${{ job.services.postgres.ports[5432] }};Database=dlatest;Username=dlatest;Password=synthetic-dla-postgres-only
+        run: dotnet test backend/tests/HostPlatform.Tests.Integration/HostPlatform.Tests.Integration.csproj -c Release --filter "FullyQualifiedName~PostgresFirmwareConfigurationTransitionTests" --logger "console;verbosity=normal" --logger "trx;LogFileName=dla-handler.trx" --results-directory artifacts/incoming-code-tests
+      - name: Require explicit executed cutpoint and unchanged-path controls
+        run: python scripts/verify-dla-handler-results.py artifacts/incoming-code-tests/dla-handler.trx
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: incoming-code-test-results
+          path: artifacts/incoming-code-tests/*.trx
+          if-no-files-found: error

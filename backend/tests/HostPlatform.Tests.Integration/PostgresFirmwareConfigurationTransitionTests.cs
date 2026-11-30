@@ -78,10 +78,15 @@ public sealed class PostgresFirmwareConfigurationTransitionTests
     public Task Incoming_code_server_job_cutpoint_does_not_interrupt_another_approved_job() =>
         Workflow(false, bindJob: true, serveJob: true, serverCutpoint: true, wrongCutpointJob: true);
 
+    [PostgresIntegrationFact]
+    public Task Incoming_code_server_job_cutpoint_refuses_invalid_scope_consumed_arm_and_wrong_initial_reason_without_claiming() =>
+        Workflow(false, bindJob: true, serveJob: true, resumeAfterInterruption: true, serverCutpoint: true,
+            cutpointRefusalControls: true);
+
     private static async Task Workflow(bool automatic, bool targetInstallContact = true, bool recover = false, bool bindJob = false,
         bool serveJob = false, bool cancelBeforeTransfer = false, bool resumeAfterInterruption = false, bool abandonAfterInterruption = false,
         bool remainingBlockRetry = false, bool legacyRemainderEvidence = false, bool restartRemainder = false,
-        bool serverCutpoint = false, bool wrongCutpointJob = false)
+        bool serverCutpoint = false, bool wrongCutpointJob = false, bool cutpointRefusalControls = false)
     {
         var probe = new TcpListener(IPAddress.Loopback, 0); probe.Start();
         var port = ((IPEndPoint)probe.LocalEndpoint).Port;
@@ -334,6 +339,41 @@ public sealed class PostgresFirmwareConfigurationTransitionTests
                 var resume = incoming.ToArray(); resume[1] = 2;
                 await File.WriteAllBytesAsync(file, new byte[image.Length]);
                 await RejectIncoming(incoming); await File.WriteAllBytesAsync(file, image);
+                if (cutpointRefusalControls)
+                {
+                    var configuration = factory.Services.GetRequiredService<IConfiguration>();
+                    configuration["IncomingCodeServer:Packet2Cutpoint:ArmId"] = Guid.Empty.ToString("D");
+                    await RejectIncoming(incoming);
+                    configuration["IncomingCodeServer:Packet2Cutpoint:ArmId"] = cutpointId.ToString("D");
+                    configuration["IncomingCodeServer:Packet2Cutpoint:JobId"] = Guid.Empty.ToString("D");
+                    await RejectIncoming(incoming);
+                    configuration["IncomingCodeServer:Packet2Cutpoint:JobId"] = codeJobId.ToString("D");
+                    await RejectIncoming(resume);
+                    // A stable arm owned by a different job is durable and cannot be adopted.
+                    var priorResource = $"FirmwareUpdateJob:{Guid.NewGuid()}";
+                    const string priorDetail = "{\"schemaVersion\":1,\"fixture\":\"prior_consumed_arm\"}";
+                    await using (var priorScope = factory.Services.CreateAsyncScope())
+                    {
+                        var priorDb = priorScope.ServiceProvider.GetRequiredService<HostPlatformDbContext>();
+                        priorDb.AuditEvents.Add(new AuditEvent { Id = cutpointId, Category = "firmware.qualification",
+                            Action = "packet2_cutpoint_armed", Actor = "system", Resource = priorResource, DetailJson = priorDetail });
+                        await priorDb.SaveChangesAsync();
+                    }
+                    await RejectIncoming(incoming);
+                    await using (var refusedScope = factory.Services.CreateAsyncScope())
+                    {
+                        var refusedDb = refusedScope.ServiceProvider.GetRequiredService<HostPlatformDbContext>();
+                        var retained = await refusedDb.FirmwareUpdateJobs.AsNoTracking().SingleAsync(row => row.Id == codeJobId);
+                        Assert.Equal(0, retained.IncomingAttemptCount);
+                        Assert.DoesNotContain(await refusedDb.FirmwareUpdateSteps.Where(row => row.FirmwareUpdateJobId == codeJobId).ToArrayAsync(),
+                            row => row.Name.StartsWith("live_"));
+                        Assert.Empty(await refusedDb.AuditEvents.Where(row => row.Resource == codeJobResource && row.Category == "firmware.qualification").ToArrayAsync());
+                        var prior = await refusedDb.AuditEvents.AsNoTracking().SingleAsync(row => row.Id == cutpointId);
+                        Assert.Equal(priorResource, prior.Resource); Assert.Equal(priorDetail, prior.DetailJson);
+                    }
+                    cutpointId = Guid.NewGuid();
+                    configuration["IncomingCodeServer:Packet2Cutpoint:ArmId"] = cutpointId.ToString("D");
+                }
                 byte[]? remainderRequest = null;
                 if (resumeAfterInterruption)
                 {

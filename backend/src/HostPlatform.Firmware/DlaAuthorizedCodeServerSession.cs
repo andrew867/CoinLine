@@ -4,7 +4,11 @@ using HostPlatform.Transport;
 namespace HostPlatform.Firmware;
 
 /// <summary>Payload and exact block grant returned by the host's independent job authorization.</summary>
-public sealed record DlaAuthorizedPayload(ReadOnlyMemory<byte> Image, string ExpectedSha256Hex, IReadOnlyList<byte> Blocks);
+public sealed record DlaAuthorizedPayload(ReadOnlyMemory<byte> Image, string ExpectedSha256Hex, IReadOnlyList<byte> Blocks)
+{
+    // Selected only by the approved-job authorizer for an explicit qualification.
+    public bool CloseAfterSecondPacket { get; init; }
+}
 
 /// <summary>The host must match the protected request against its approved job and retained schedule. Never retain request memory.</summary>
 public delegate ValueTask<DlaAuthorizedPayload?> DlaRequestAuthorizer(ReadOnlyMemory<byte> applicationRequest, CancellationToken cancellationToken);
@@ -18,6 +22,8 @@ public sealed record DlaAuthorizedSessionResult(bool RequestReceived, bool Autho
     int PacketsSent, string Detail, IReadOnlyList<DlaWireEvent> Events, int ExpectedPackets, int PacketsAttempted,
     int PacketsAcknowledged = 0, string? LastTransferControl = null)
 {
+    public bool RequestedInterruptionOccurred { get; init; }
+    public int PacketsWritten { get; init; }
     // Counting attempts before writes prevents a partial/failed final write
     // from being mistaken for proof that the full stream was never attempted.
     public bool DefinitivelyIncomplete => AuthorizationMatched && !TransportCompleted &&
@@ -50,13 +56,16 @@ public static class DlaAuthorizedCodeServerSession
         deadline.CancelAfter(options.SessionTimeout);
         var ct = deadline.Token;
         var events = new List<DlaWireEvent>();
-        bool requestReceived = false, matched = false, transportCompleted = false, responseSeen = false;
-        int requestedCount = 0, packets = 0, expectedPackets = 0, attemptedPackets = 0, acknowledgedPackets = 0; byte[] delivered = [];
+        bool requestReceived = false, matched = false, transportCompleted = false, responseSeen = false, interrupted = false;
+        int requestedCount = 0, packets = 0, writtenPackets = 0, expectedPackets = 0, attemptedPackets = 0, acknowledgedPackets = 0; byte[] delivered = [];
         string? lastTransferControl = null;
         void Record(DlaWireEvent item)
         {
             if (item.Direction == "out" && item.Kind == "packet" && item.Packet is { } packet)
+            {
                 packets = Math.Max(packets, packet);
+                writtenPackets++;
+            }
             if (item.Direction == "in" && item.Kind is "handshake_control" or "packet_control" or "eot_control")
             {
                 lastTransferControl = item.Result;
@@ -67,7 +76,8 @@ public static class DlaAuthorizedCodeServerSession
         }
         DlaAuthorizedSessionResult Result(bool success, string detail) => new(requestReceived, matched, transportCompleted,
             responseSeen, success, requestedCount, delivered, packets, detail, events.ToArray(), expectedPackets, attemptedPackets,
-            acknowledgedPackets, lastTransferControl);
+            acknowledgedPackets, lastTransferControl)
+            { RequestedInterruptionOccurred = interrupted, PacketsWritten = writtenPackets };
 
         try
         {
@@ -110,7 +120,9 @@ public static class DlaAuthorizedCodeServerSession
             var application = DlaCodeServerSession.BuildApplicationStream(image, requested);
             expectedPackets = DlaXmodemStreamSender.RequiredPacketCount(application.Length);
             var sent = await DlaXmodemStreamSender.SendAsync(io, application, options.AckTimeoutMs,
-                options.MaximumRetries, 0, Record, ct, ordinal => attemptedPackets = Math.Max(attemptedPackets, ordinal)).ConfigureAwait(false);
+                options.MaximumRetries, grant.CloseAfterSecondPacket ? 2 : 0, Record, ct,
+                ordinal => attemptedPackets = Math.Max(attemptedPackets, ordinal)).ConfigureAwait(false);
+            interrupted = sent.Interrupted;
             packets = Math.Max(packets, sent.PacketCount); transportCompleted = sent.Success;
             if (!sent.Success) return Result(false, sent.Detail);
             delivered = requested;

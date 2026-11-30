@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using HostPlatform.Api.Audit;
 using HostPlatform.Api.Firmware;
+using HostPlatform.Api.Hosting;
 using HostPlatform.Api.Options;
 using HostPlatform.Domain;
 using HostPlatform.Firmware;
@@ -58,18 +59,22 @@ internal static class IncomingCodeRequest
 
 /// <summary>Claims an exact independently approved delivery before returning any registered image bytes.</summary>
 public sealed class IncomingCodeDeliveryService(HostPlatformDbContext db, IFirmwareExecutionPolicy policy,
-    IOptions<DlTransportEnvironmentOptions> transportOptions, IOptions<PlatformOptions> platform, TimeProvider clock)
+    IOptions<DlTransportEnvironmentOptions> transportOptions, IOptions<PlatformOptions> platform, TimeProvider clock,
+    IConfiguration configuration)
 {
     private sealed record Claim(Guid JobId, int Attempt, int Limit, DlaAuthorizedPayload Grant,
-        byte[] ApprovedBlocks, byte[] AcknowledgedBefore);
+        byte[] ApprovedBlocks, byte[] AcknowledgedBefore, Guid SessionId, byte RequestReason, Guid? CutpointId);
     private static int StepIndex(int attempt) => 100 + (attempt - 1) * 10;
 
-    public async Task<DlaAuthorizedSessionResult> ServeAsync(IAsyncDuplexTransport io, DlaAuthorizedSessionOptions options, CancellationToken ct)
+    public async Task<DlaAuthorizedSessionResult> ServeAsync(IAsyncDuplexTransport io, DlaAuthorizedSessionOptions options,
+        CancellationToken ct, Guid? acceptedSessionId = null)
     {
+        var sessionId = acceptedSessionId ?? Guid.NewGuid();
+        if (sessionId == Guid.Empty) throw new ArgumentException("A code session needs a nonzero identity.", nameof(acceptedSessionId));
         Claim? claim = null;
         var result = await DlaAuthorizedCodeServerSession.RunAsync(io, async (request, token) =>
         {
-            claim = await AuthorizeAsync(request, token);
+            claim = await AuthorizeAsync(request, sessionId, token);
             return claim?.Grant;
         }, options, ct);
         if (claim != null)
@@ -82,7 +87,7 @@ public sealed class IncomingCodeDeliveryService(HostPlatformDbContext db, IFirmw
         return result;
     }
 
-    private async Task<Claim?> AuthorizeAsync(ReadOnlyMemory<byte> request, CancellationToken ct)
+    private async Task<Claim?> AuthorizeAsync(ReadOnlyMemory<byte> request, Guid sessionId, CancellationToken ct)
     {
         if (!policy.AllowLiveFlashing || !transportOptions.Value.LiveDlaEnabled || !db.Database.IsRelational())
             return null;
@@ -92,6 +97,9 @@ public sealed class IncomingCodeDeliveryService(HostPlatformDbContext db, IFirmw
 
         try
         {
+            var cutpoint = configuration.GetSection(IncomingCodePacket2CutpointOptions.SectionName)
+                .Get<IncomingCodePacket2CutpointOptions>() ?? new();
+            if (!cutpoint.IsValid) return null;
             await using var transaction = await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct);
             var candidates = await db.FirmwareUpdateJobs.AsNoTracking().Include(row => row.FirmwarePackage).Include(row => row.FirmwareArtifact)
                 .Where(row => row.Terminal!.TerminalIdHex == terminalIdentity && row.Terminal.DeactivatedAtUtc == null &&
@@ -172,6 +180,9 @@ public sealed class IncomingCodeDeliveryService(HostPlatformDbContext db, IFirmw
                 artifact.StorageRef, artifact.SizeBytes, job.ApprovedArtifactSha256Hex, ct);
 
             var attempt = job.IncomingAttemptCount + 1;
+            var cutThisAttempt = cutpoint.Enabled && cutpoint.JobId == job.Id && attempt == 1;
+            if (cutThisAttempt && (requestReason != 1 || await db.AuditEvents.AnyAsync(row => row.Id == cutpoint.ArmId, ct)))
+                return null;
             var claimed = await db.FirmwareUpdateJobs.Where(row => row.Id == job.Id && row.Status == job.Status &&
                 !row.SimulationMode && row.ApprovedAtUtc == job.ApprovedAtUtc && row.CodeTransitionId == plan.Id &&
                 row.CodeScheduleId == code.Schedule.Id && row.IncomingAttemptCount == job.IncomingAttemptCount &&
@@ -184,18 +195,33 @@ public sealed class IncomingCodeDeliveryService(HostPlatformDbContext db, IFirmw
             db.FirmwareUpdateSteps.Add(new FirmwareUpdateStep { FirmwareUpdateJobId = job.Id, StepIndex = StepIndex(attempt),
                 Name = "live_code_claim", StepStatus = FirmwareUpdateStepStatus.Succeeded, Succeeded = true,
                 Detail = $"Attempt {attempt}: matched the delivered schedule and verified primary artifact for an independently approved job." });
-            ApiAudit.Write(db, null, "firmware.job", "incoming_code_claim", $"FirmwareUpdateJob:{job.Id}",
+            if (cutThisAttempt)
+            {
+                // The existing primary key atomically reserves the stable arm across jobs.
+                AddSessionAudit(cutpoint.ArmId, "firmware.qualification", "packet2_cutpoint_armed", job.Id, job.TerminalId,
+                    new { schemaVersion = 1, cutpointId = cutpoint.ArmId, jobId = job.Id, sessionId, attempt, requestReason, packetOrdinal = 2 }, cutpoint.ArmId);
+            }
+            AddSessionAudit(sessionId, "firmware.job", "incoming_code_claim", job.Id, job.TerminalId,
                 new { job.CodeTransitionId, job.CodeScheduleId, selectedBlockCount = blocks.Length, approvedBlockCount = approvedBlocks.Length,
-                    priorAcknowledgedBlockCount = acknowledgedBefore.Length, attempt, maximumAttempts = job.IncomingAttemptLimit, repeat, requestReason }, job.TerminalId);
+                    priorAcknowledgedBlockCount = acknowledgedBefore.Length, attempt, maximumAttempts = job.IncomingAttemptLimit, repeat, requestReason,
+                    sessionId, cutpointId = cutThisAttempt ? (Guid?)cutpoint.ArmId : null });
             await db.SaveChangesAsync(ct);
             await transaction.CommitAsync(ct);
-            return new Claim(job.Id, attempt, job.IncomingAttemptLimit, new DlaAuthorizedPayload(image, job.ApprovedArtifactSha256Hex, blocks),
-                approvedBlocks, acknowledgedBefore);
+            return new Claim(job.Id, attempt, job.IncomingAttemptLimit,
+                new DlaAuthorizedPayload(image, job.ApprovedArtifactSha256Hex, blocks) { CloseAfterSecondPacket = cutThisAttempt },
+                approvedBlocks, acknowledgedBefore, sessionId, requestReason, cutThisAttempt ? cutpoint.ArmId : null);
         }
         catch (InvalidOperationException) { return null; }
         catch (Exception ex) when (ex is DbUpdateConcurrencyException || ex.GetBaseException() is PostgresException
             { SqlState: PostgresErrorCodes.SerializationFailure or PostgresErrorCodes.UniqueViolation }) { return null; }
     }
+
+    private void AddSessionAudit(Guid id, string category, string action, Guid jobId, Guid terminalId, object detail, Guid? correlation = null) =>
+        db.AuditEvents.Add(new AuditEvent
+        {
+            Id = id, Category = category, Action = action, Actor = "system", Resource = $"FirmwareUpdateJob:{jobId}",
+            TerminalId = terminalId, CorrelationId = correlation?.ToString("D"), DetailJson = JsonSerializer.Serialize(detail)
+        });
 
     private static byte[]? ReadAcknowledgedPrefix(FirmwareUpdateJob job, byte[] approved)
     {
@@ -261,6 +287,11 @@ public sealed class IncomingCodeDeliveryService(HostPlatformDbContext db, IFirmw
             row.IncomingAttemptCount == claim.Attempt && row.IncomingAttemptLimit == claim.Limit, ct);
         var acknowledgedBlocks = claim.AcknowledgedBefore.Concat(CompleteBlocks(claim.Grant.Blocks, result.PacketsAcknowledged, result.TransportCompleted)).ToArray();
         var complete = result.TransportCompleted && acknowledgedBlocks.SequenceEqual(claim.ApprovedBlocks);
+        var cutpointFired = claim.CutpointId.HasValue && result.RequestedInterruptionOccurred && result.PacketsSent == 2 &&
+            result.PacketsAttempted == 2 && result.PacketsAcknowledged == 1 &&
+            result.Events.Any(item => item.Direction == "out" && item.Kind == "packet" && item.Packet == 2);
+        if (result.RequestedInterruptionOccurred && !cutpointFired)
+            throw new InvalidOperationException("The requested cutpoint outcome needs reconciliation.");
         job.IncomingRetryEligible = !complete && result.DefinitivelyIncomplete && claim.Attempt < claim.Limit;
         var step = StepIndex(claim.Attempt);
         db.FirmwareUpdateSteps.Add(new FirmwareUpdateStep { FirmwareUpdateJobId = id, StepIndex = step + 1,
@@ -281,6 +312,8 @@ public sealed class IncomingCodeDeliveryService(HostPlatformDbContext db, IFirmw
             PriorAcknowledgedBlocks = claim.AcknowledgedBefore.Select(block => (int)block).ToArray(),
             AcknowledgedBlocks = acknowledgedBlocks.Select(block => (int)block).ToArray(), approvedBlockCount = claim.ApprovedBlocks.Length,
             outcomeDetail = result.Detail,
+            sessionId = claim.SessionId, requestReason = claim.RequestReason, cutpointId = claim.CutpointId,
+            packet2CutpointFired = cutpointFired, result.PacketsWritten,
             attempt = claim.Attempt, maximumAttempts = claim.Limit, retryEligible = job.IncomingRetryEligible,
             targetVersionVerified = false, serviceVerified = false });
         ApiAudit.Write(db, null, "firmware.job", "incoming_code_outcome", $"FirmwareUpdateJob:{id}",
@@ -288,7 +321,18 @@ public sealed class IncomingCodeDeliveryService(HostPlatformDbContext db, IFirmw
                 result.ExpectedPackets, result.PacketsAttempted, result.PacketsAcknowledged, result.LastTransferControl, result.DefinitivelyIncomplete,
                 approvedBlockCount = claim.ApprovedBlocks.Length, acknowledgedBlockCount = acknowledgedBlocks.Length,
                 outcomeDetail = result.Detail,
+                sessionId = claim.SessionId, requestReason = claim.RequestReason, cutpointId = claim.CutpointId,
+                packet2CutpointFired = cutpointFired, result.PacketsWritten,
                 attempt = claim.Attempt, retryEligible = job.IncomingRetryEligible }, job.TerminalId);
+        if (cutpointFired)
+        {
+            var fired = ApiAudit.Write(db, null, "firmware.qualification", "packet2_cutpoint_fired", $"FirmwareUpdateJob:{id}",
+                new { schemaVersion = 1, cutpointId = claim.CutpointId, jobId = id, sessionId = claim.SessionId,
+                    attempt = claim.Attempt, requestReason = claim.RequestReason, packetOrdinal = 2,
+                    packetsWritten = result.PacketsWritten, packetsAcknowledged = result.PacketsAcknowledged,
+                    closeBoundary = "after_packet_2_write_before_ack_read" }, job.TerminalId);
+            fired.CorrelationId = claim.CutpointId!.Value.ToString("D");
+        }
         await db.SaveChangesAsync(ct);
     }
 }
