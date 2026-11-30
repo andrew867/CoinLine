@@ -35,6 +35,7 @@ jobs:
       COINLINE_OPERATOR_TOKEN_KEY: synthetic-seed-ci-independent-signing-key
       COINLINE_SEED_DB_PASSWORD: synthetic-seed-ci-database
       COINLINE_SEED_API_KEY: synthetic-seed-ci-private-api-key
+      COINLINE_SEED_RESTORE_SIGNING_KEY: synthetic-restore-ci-independent-signing-key
     steps:
       - uses: actions/checkout@v4
       - name: Empty-volume detached startup and real login

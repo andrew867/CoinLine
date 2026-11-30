@@ -37,7 +37,9 @@ docker compose -p coinline-seed-lab -f docker/compose.seed-contract.yml run --rm
 docker compose -p coinline-seed-lab -f docker/compose.seed-contract.yml run --rm seed --seed-command export --seed-directory /var/coinline/payloads/seed/export --seed-receipts /var/coinline/payloads/seed/receipts
 ```
 
-Supply that exported directory to `apply` in another empty independent database. Logical IDs remain the same and references resolve to the destination runtime IDs. The operator receives a fresh login receipt. Business values and every binary are preserved; existing operator passwords and session tokens are excluded from exports.
+Supply that exported directory to `apply` in another empty independent database. Logical IDs remain the same and references resolve to the destination runtime IDs. The operator receives a fresh login receipt. Business values and every binary are preserved; existing operator passwords and session tokens are excluded from exports. The optional acceptance restore services require their own `COINLINE_SEED_RESTORE_SIGNING_KEY`, preventing the original API's tokens from authenticating to the restored instance.
+
+The package record checksum uses compact UTF-8 JSON with object properties sorted by ordinal name at every level. Array ordering and numeric values are preserved. This makes verification independent of dictionary reconstruction and host culture.
 
 For intentional login recovery, choose a stable nonzero UUID and run `reset-login` with `--seed-reset-id <request-uuid>`. The new password is written privately to `login.json`; no card data, rates, balances, assignments or historical events are reset.
 

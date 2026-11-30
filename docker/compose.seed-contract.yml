@@ -94,6 +94,7 @@ services:
     image: coinline-seed-contract-acceptance
     environment:
       <<: *seed-environment
+      COINLINE_OPERATOR_TOKEN_KEY: ${COINLINE_SEED_RESTORE_SIGNING_KEY:?Configure an independent restore signing key}
       ASPNETCORE_URLS: http://0.0.0.0:5006
       ConnectionStrings__Default: Host=restore-postgres;Port=5432;Database=coinline;Username=coinline;Password=${COINLINE_SEED_DB_PASSWORD:?Configure an independent database password}
     depends_on:

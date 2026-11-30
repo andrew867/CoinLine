@@ -139,6 +139,21 @@ public sealed class SeedContractTests
     }
 
     [Fact]
+    public void Package_digest_survives_json_dictionary_reconstruction_and_culture()
+    {
+        var record = new SeedEntityRecord { Entity = "Fixture", LogicalId = "fixture" };
+        record.Values["EPurseProfileId"] = JsonSerializer.SerializeToElement("synthetic-value");
+        record.Values["Enabled"] = JsonSerializer.SerializeToElement(true);
+        record.Values["Amount"] = JsonSerializer.SerializeToElement(0.03000m);
+        var manifest = new SeedContractManifest { Records = [record] };
+        manifest.RecordsSha256 = SeedContractJson.Hash(manifest.Records);
+        var json = SeedContractJson.Serialize(manifest);
+        var reconstructed = JsonSerializer.Deserialize<SeedContractManifest>(json,SeedContractJson.Options)!;
+        reconstructed.Validate();
+        Assert.Equal(manifest.RecordsSha256,SeedContractJson.Hash(reconstructed.Records));
+    }
+
+    [Fact]
     public void Manifest_refuses_unknown_bank_contract_and_binary_mutation_before_apply()
     {
         var manifest = new SeedContractManifest { Bank = SeedBankContract.Alpha1 with { Commit = "different" } };
@@ -168,7 +183,13 @@ public sealed class SeedContractTests
             await using (var command = new NpgsqlCommand($"CREATE SCHEMA {schema}",control)) await command.ExecuteNonQueryAsync();
             var connection = new NpgsqlConnectionStringBuilder(cs) { SearchPath = schema };
             var db = new HostPlatformDbContext(new DbContextOptionsBuilder<HostPlatformDbContext>().UseNpgsql(connection.ConnectionString).Options);
-            await db.Database.ExecuteSqlRawAsync(db.Database.GenerateCreateScript());
+            await db.Database.OpenConnectionAsync();
+            await using (var initialize = db.Database.GetDbConnection().CreateCommand())
+            {
+                initialize.CommandText = db.Database.GenerateCreateScript();
+                await initialize.ExecuteNonQueryAsync();
+            }
+            await db.Database.CloseConnectionAsync();
             var directory = Path.Combine(Path.GetTempPath(),"coinline-seed-contract",Guid.NewGuid().ToString("N"));
             System.IO.Directory.CreateDirectory(directory);
             return new() { Db=db, Control=control, Schema=schema, Directory=directory };
