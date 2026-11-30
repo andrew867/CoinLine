@@ -20,6 +20,8 @@ The complete input has 70 manifest records, two numbering overlays and 20 defaul
 
 The [execution observation tranche](../program/seed-execution-observations.md) records actual console producer calls, Boolean predicates and normalized row changes, with transactional per-run receipts and checked export/import retention. Candidate `210ea0fd` passed all 13 seed/evidence cases in the hosted PostgreSQL workflow and both original/complete-input detached console workflows. The missing-private-file recovery control passed through the actual report command with byte-identical restoration. Local compilation and the no-scope refusal case pass; the four database cases explicitly skip locally without PostgreSQL. Full DISC-04 coverage remains open.
 
+Combined candidate `dc2d3631` passed 18 seed/evidence cases, all seven hosted checks and the actual packaged complete-recipe workflow, including explicit graph version 2 observations, unowned runtime preservation and553 owned rows/131 payloads/zero drift. The parent heads were preserved and the dependency order is #226, #227, #228, #230, #229. This closes the current import/observation integration tranche. It does not close the remaining branch/entrypoint, importer-outcome, fixture classification, qualified operational assignment, browser-editor or native payment gates.
+
 Supported runtime migration remains A0. Freeze sequencing, recovery and the remaining release-profile checks remain independently gated. No shared deployment, terminal assignment or emulator execution is authorized by this ledger.
 
 ## Complete bundle delivery reproduction
