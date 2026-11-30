@@ -1,10 +1,10 @@
 # Versioned backend seed milestone
 
-Status: draft PR [#226](https://github.com/andrew867/CoinLine/pull/226). The implementation at `3f1c05c` passed [focused PostgreSQL and detached Compose acceptance](https://github.com/andrew867/CoinLine/actions/runs/46390939529). The full backend run and an additional startup-repair regression remain pending. No alpha release is authorized by this milestone.
+Status: verified implementation in PR [#226](https://github.com/andrew867/CoinLine/pull/226). Candidate `77cf4d7e61ab9faf8bdcf45a6bfb1f2daf1dcee9` passed all eight [focused PostgreSQL tests and detached Compose acceptance](https://github.com/andrew867/CoinLine/actions/runs/46391946183). The [full backend run](https://github.com/andrew867/CoinLine/actions/runs/46391946286) passed: 1,379 passed, 40 skipped, zero failed. The skipped cases require separately supplied native bench, private fixture, real-bank or other opt-in inputs; they are not counted as verified here. No alpha release is authorized by this milestone.
 
 | ID | Acceptance | Status |
 | --- | --- | --- |
-| SEED-01 | Inventory every startup producer and conditional branch; preserve its existing records and behavior | Inventory below; default, repeat, disabled-demo and expanded branches verified; additional repair regression pending |
+| SEED-01 | Inventory every startup producer and conditional branch; preserve its existing records and behavior | Inventory below; default, repeat, disabled-demo, expanded, repair and existing-customer skip cases verified |
 | SEED-02 | Versioned apply, export and report commands with stable logical identities and runtime mappings | Verified, including reimport with new runtime GUIDs |
 | SEED-03 | Preserve complete owned seed graph and exact table payload bytes, with checked lengths and SHA-256 | Verified, including every expanded-bundle payload digest and corrupted-file refusal |
 | SEED-04 | Repeat does not overwrite operator changes, identities, rates, cards, balances, history or assignments; report drift | Verified drift/refusal and unrelated-row isolation |
@@ -33,3 +33,11 @@ CoinLine's supported runtime migration remains A0. Candidate freeze follows A1 a
 | Optional demo bundle | Demo off or no directory skips import; initial and expanded manifests validate fully; exact superseded drafts are retained as references, edited/published drafts stay intact and name collisions use the existing import rules | Existing `DemoConfigurationSeedTests`; contract expanded export preserves every validated source digest |
 
 The ownership capture rejects an unreviewed nonempty entity type. Runtime additions appear only as unrelated-row counts. The default eight short payloads are the original host fixtures, with their existing qualification limits; they are not a complete terminal INSTALL dataset. Optional native bundles use their existing profile validation and remain operator-authored configuration drafts.
+
+## Reproduction and retained results
+
+The focused workflow runs `dotnet test backend/tests/HostPlatform.Tests.Integration/HostPlatform.Tests.Integration.csproj -c Release --filter FullyQualifiedName~SeedContractTests` against an independent PostgreSQL 16 service. The full backend workflow restores tools, builds `HostPlatform.sln` and runs every included test project with the PostgreSQL integration connection configured.
+
+The detached workflow uses `docker compose -f docker/compose.seed-contract.yml up -d --build`, then the actual HTTP verifier. It repeats apply, exports, restores into a second empty database with an independent signing key, signs in, resets the original declared login twice with the same request ID, rejects its earlier password and JWT and verifies the new login. Linux receipt permissions are checked directly. Every stage reports 209 owned rows, eight payloads and zero drift. Only the independent CI containers are stopped; no shared deployment or emulator is used.
+
+The full run comprises 18 golden passes, 108 protocol passes with one skip, five SIP/modem component passes, 767 unit passes with two skips, and 481 integration passes with 37 opt-in skips. These are automated backend and service results. The native positive-payment gate, supported-runtime migration, deployment recovery and remaining release-profile acceptance remain separate work.
