@@ -43,9 +43,9 @@ def verify():
     receipt = json.loads((root / "login.json").read_text())
     report = json.loads((root / "seed-report.json").read_text())
     if args.stage_execution_recovery or args.verify_execution_recovery:
-        receipt = report["executionReceipts"][0]
+        execution_receipt = report["executionReceipts"][0]
         import uuid
-        identity = str(uuid.UUID(receipt["runId"]))
+        identity = str(uuid.UUID(execution_receipt["runId"]))
         current = root / "executions" / (identity + ".json")
         retained = current.with_suffix(".json.retained")
         if args.stage_execution_recovery:
