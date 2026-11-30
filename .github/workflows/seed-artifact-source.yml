@@ -1,7 +1,7 @@
 name: Seed artifact source
 on:
   pull_request:
-    paths: ["backend/**", "docker/**", "fixtures/seed-discovery/**", "scripts/verify-seed-artifact-source.py", ".github/workflows/seed-artifact-source.yml"]
+    paths: ["backend/**", "docker/**", "fixtures/seed-discovery/**", "scripts/verify-seed-artifact-source.py", "scripts/verify-seed-artifact-execution.py", ".github/workflows/seed-artifact-source.yml"]
   workflow_dispatch:
 permissions:
   contents: read
@@ -20,3 +20,5 @@ jobs:
           dotnet run --project backend/tools/HostPlatform.Tools.SeedDiscovery -c Release -- verify . fixtures/seed-discovery/v1.lock.json
       - name: Compare actual container metadata and reject missing or conflicting release inputs
         run: python scripts/verify-seed-artifact-source.py
+      - name: Verify source-stamped fresh apply, repeat, private receipts and detached login
+        run: python scripts/verify-seed-artifact-execution.py
