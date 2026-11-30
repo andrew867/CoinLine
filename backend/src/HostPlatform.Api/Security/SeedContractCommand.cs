@@ -36,6 +36,14 @@ public static class SeedContractCommand
             await ResetAsync(db, request, receiptPath, ct);
         }
         var report = await SeedContractService.ReportAsync(db, ct);
+        foreach (var execution in report.ExecutionReceipts)
+        {
+            var evidencePath = Path.Combine(receiptPath, "executions", execution.RunId.ToString("D") + ".json");
+            var json = SeedContractJson.Serialize(execution);
+            if (File.Exists(evidencePath) && File.ReadAllText(evidencePath) != json)
+                throw new InvalidOperationException("Existing seed execution evidence differs; no receipt was overwritten.");
+            if (!File.Exists(evidencePath)) SeedContractFiles.WritePrivate(evidencePath, json);
+        }
         var reportJson = SeedContractJson.Serialize(report);
         SeedContractFiles.WritePrivate(Path.Combine(receiptPath, "seed-report.json"), reportJson);
         Console.WriteLine(reportJson);

@@ -60,7 +60,8 @@ public static class SeedContractGraph
     private static async Task<object[]> ReadSet<T>(HostPlatformDbContext db, CancellationToken ct) where T : class =>
         (await db.Set<T>().AsNoTracking().ToArrayAsync(ct)).Cast<object>().ToArray();
 
-    public static bool IsOwnership(Row row) => row.Entity is AuditEvent { Category: "seed-contract", Resource: "coinline-backend-v1" };
+    public static bool IsOwnership(Row row) => row.Entity is AuditEvent { Resource: "coinline-backend-v1" } audit &&
+        audit.Category is "seed-contract" or SeedExecutionEvidence.Category;
 
     public static List<(Row Row, SeedEntityRecord Record)> Capture(List<Row> source)
     {

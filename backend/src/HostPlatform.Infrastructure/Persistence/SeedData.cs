@@ -9,31 +9,46 @@ namespace HostPlatform.Infrastructure.Persistence;
 public static class SeedData
 {
     /// <param name="enableDemoData">When false, only catalog/protocol seeds run — no sample transit customer or lab terminals.</param>
-    public static async Task EnsureSeedAsync(HostPlatformDbContext db, bool enableDemoData = true, CancellationToken ct = default)
+    public static async Task EnsureSeedAsync(HostPlatformDbContext db, bool enableDemoData = true, CancellationToken ct = default,
+        SeedExecutionEvidence? evidence = null)
     {
-        await EnsureDlogMessageTypesAsync(db, ct);
-        await EnsureCraftCommandTypesSeedAsync(db, ct);
-        await CloseDemoSessionAsync(db, ct);
+        Task Observe(string id, Func<Task> action) => evidence == null ? action() : evidence.RunAsync(db, id, action, ct);
+        await Observe("DlogMessageTypes", () => EnsureDlogMessageTypesAsync(db, ct, evidence));
+        await Observe("CraftCommandTypes", () => EnsureCraftCommandTypesSeedAsync(db, ct, evidence));
+        await Observe("CloseDemoSession", () => CloseDemoSessionAsync(db, ct, evidence));
 
-        if (enableDemoData && await MaintenanceExampleCatalogue.StageMissingAsync(db, ct) > 0)
-            await db.SaveChangesAsync(ct);
+        await Observe("MaintenanceExampleCatalogue", async () =>
+        {
+            if (SeedExecutionEvidence.Decide(evidence, "demo-enabled", enableDemoData))
+            {
+                var added = await MaintenanceExampleCatalogue.StageMissingAsync(db, ct);
+                if (SeedExecutionEvidence.Decide(evidence, "missing-descriptions", added > 0)) await db.SaveChangesAsync(ct);
+            }
+        });
 
         if (!enableDemoData)
         {
-            await EnsureRatingSeedAsync(db, ct);
-            await EnsureCardSeedAsync(db, ct);
+            await Observe("RatingRepair", () => EnsureRatingSeedAsync(db, ct, evidence));
+            await Observe("CardCatalogueAndBalances", () => EnsureCardSeedAsync(db, ct, evidence));
             return;
         }
 
         var hadCustomers = await db.Customers.AnyAsync(ct);
         if (hadCustomers)
         {
-            await EnsureRatingSeedAsync(db, ct);
-            await EnsureCardSeedAsync(db, ct);
-            await EnsureLabInstallSetAsync(db, ct);
+            await Observe("RatingRepair", () => EnsureRatingSeedAsync(db, ct, evidence));
+            await Observe("CardCatalogueAndBalances", () => EnsureCardSeedAsync(db, ct, evidence));
+            await Observe("LabInstallSetAndAssignment", () => EnsureLabInstallSetAsync(db, ct, evidence));
             return;
         }
 
+        await Observe("FleetAndHistory", () => CreateFleetAndHistoryAsync(db, ct));
+        await Observe("CardCatalogueAndBalances", () => EnsureCardSeedAsync(db, ct, evidence));
+        await Observe("LabInstallSetAndAssignment", () => EnsureLabInstallSetAsync(db, ct, evidence));
+    }
+
+    private static async Task CreateFleetAndHistoryAsync(HostPlatformDbContext db, CancellationToken ct)
+    {
         var cust = new Customer { Name = "Sample Transit Co", Code = "STC" };
         db.Customers.Add(cust);
         await db.SaveChangesAsync(ct);
@@ -333,22 +348,22 @@ public static class SeedData
 
         await db.SaveChangesAsync(ct);
 
-        await EnsureCardSeedAsync(db, ct);
-        await EnsureLabInstallSetAsync(db, ct);
     }
 
     /// <summary>
     /// Lab install set for the demo terminal: short version bytes for types 21, 26, 31, 33, and 73.
     /// Does not replace an assignment an operator already saved.
     /// </summary>
-    private static async Task EnsureLabInstallSetAsync(HostPlatformDbContext db, CancellationToken ct)
+    private static async Task EnsureLabInstallSetAsync(HostPlatformDbContext db, CancellationToken ct, SeedExecutionEvidence? evidence)
     {
         var term = await db.Terminals.FirstOrDefaultAsync(t => t.TerminalIdHex == "0102030405", ct);
+        evidence?.Decision("terminal-absent", term == null);
         if (term == null)
             return;
 
         const string setName = "Lab install set";
         var set = await db.TableSets.FirstOrDefaultAsync(s => s.Name == setName, ct);
+        evidence?.Decision("set-absent", set == null);
         if (set == null)
         {
             var customerId = await db.Sites.AsNoTracking()
@@ -376,6 +391,7 @@ public static class SeedData
             foreach (var spec in specs)
             {
                 var def = await db.TableDefinitions.FirstOrDefaultAsync(d => d.TableNumber == spec.Number, ct);
+                evidence?.Decision("definition-absent", def == null);
                 if (def == null)
                 {
                     def = new TableDefinition
@@ -418,14 +434,14 @@ public static class SeedData
             await db.SaveChangesAsync(ct);
         }
 
-        if (await db.TerminalTableAssignments.AnyAsync(a => a.TerminalId == term.Id, ct))
+        if (SeedExecutionEvidence.Decide(evidence, "assignment-exists", await db.TerminalTableAssignments.AnyAsync(a => a.TerminalId == term.Id, ct)))
             return;
 
         await new TableDistributionService(db).AssignTableSetAsync(term.Id, set.Id, set.CustomerId, term.SiteId, ct);
     }
 
     /// <summary>Idempotent card rails catalog + lab account — safe alongside partial upgrades.</summary>
-    private static async Task EnsureCardSeedAsync(HostPlatformDbContext db, CancellationToken ct)
+    private static async Task EnsureCardSeedAsync(HostPlatformDbContext db, CancellationToken ct, SeedExecutionEvidence? evidence)
     {
         var specs = new (string Name, string Code, CardType Dt, bool AllowNeg, bool TestFx)[]
         {
@@ -439,7 +455,7 @@ public static class SeedData
 
         foreach (var s in specs)
         {
-            if (await db.CardProducts.AnyAsync(p => p.Code == s.Code, ct))
+            if (SeedExecutionEvidence.Decide(evidence, "product-exists", await db.CardProducts.AnyAsync(p => p.Code == s.Code, ct)))
                 continue;
             db.CardProducts.Add(new CardProduct
             {
@@ -462,7 +478,7 @@ public static class SeedData
 
         foreach (var t in scTypes)
         {
-            if (await db.SmartcardTypes.AnyAsync(x => x.Code == t.Code, ct))
+            if (SeedExecutionEvidence.Decide(evidence, "smartcard-type-exists", await db.SmartcardTypes.AnyAsync(x => x.Code == t.Code, ct)))
                 continue;
             db.SmartcardTypes.Add(new SmartcardType
             {
@@ -489,14 +505,15 @@ public static class SeedData
             });
         }
 
-        if (orphanBalances.Count > 0)
+        if (SeedExecutionEvidence.Decide(evidence, "orphan-balances", orphanBalances.Count > 0))
             await db.SaveChangesAsync(ct);
 
-        if (await db.CardAccounts.AnyAsync(ct))
+        if (SeedExecutionEvidence.Decide(evidence, "account-exists", await db.CardAccounts.AnyAsync(ct)))
             return;
 
         var mag = await db.CardProducts.FirstOrDefaultAsync(p => p.Code == "MAG", ct);
         var term = await db.Terminals.FirstOrDefaultAsync(ct);
+        evidence?.Decision("issuance-prerequisite-absent", mag == null || term == null);
         if (mag == null || term == null)
             return;
 
@@ -519,13 +536,15 @@ public static class SeedData
     /// <summary>
     /// Idempotent: upgrades legacy DBs that have a rate plan row but no published rules (post-migration).
     /// </summary>
-    private static async Task EnsureRatingSeedAsync(HostPlatformDbContext db, CancellationToken ct)
+    private static async Task EnsureRatingSeedAsync(HostPlatformDbContext db, CancellationToken ct, SeedExecutionEvidence? evidence)
     {
         var plan = await db.RatePlans.Include(p => p.Versions).FirstOrDefaultAsync(p => p.Name == "Local default", ct);
+        evidence?.Decision("plan-absent", plan == null);
         if (plan == null)
             return;
 
         var ver = plan.Versions.OrderBy(v => v.VersionNumber).FirstOrDefault();
+        evidence?.Decision("version-absent", ver == null);
         if (ver == null)
         {
             ver = new RatePlanVersion
@@ -538,7 +557,7 @@ public static class SeedData
             await db.SaveChangesAsync(ct);
         }
 
-        if (!await db.RateRules.AnyAsync(r => r.RatePlanVersionId == ver.Id, ct))
+        if (SeedExecutionEvidence.Decide(evidence, "rules-absent", !await db.RateRules.AnyAsync(r => r.RatePlanVersionId == ver.Id, ct)))
         {
             db.RateRules.AddRange(
                 new RateRule
@@ -583,14 +602,14 @@ public static class SeedData
                 });
         }
 
-        if (plan.PublishedVersionId == null && ver.Status != RatePlanVersionStatus.Published)
+        if (SeedExecutionEvidence.Decide(evidence, "publication-required", plan.PublishedVersionId == null && ver.Status != RatePlanVersionStatus.Published))
         {
             ver.Status = RatePlanVersionStatus.Published;
             ver.PublishedAtUtc = DateTime.UtcNow;
             plan.PublishedVersionId = ver.Id;
         }
 
-        if (!await db.DestinationPrefixes.AnyAsync(d => d.PrefixDigits == "333", ct))
+        if (SeedExecutionEvidence.Decide(evidence, "destination-absent", !await db.DestinationPrefixes.AnyAsync(d => d.PrefixDigits == "333", ct)))
         {
             var catalogLow = new Tariff
             {
@@ -625,7 +644,7 @@ public static class SeedData
             });
         }
 
-        if (!await db.DialedNumberClasses.AnyAsync(c => c.Pattern == "911", ct))
+        if (SeedExecutionEvidence.Decide(evidence, "classes-absent", !await db.DialedNumberClasses.AnyAsync(c => c.Pattern == "911", ct)))
         {
             db.DialedNumberClasses.AddRange(
                 new DialedNumberClass
@@ -679,7 +698,7 @@ public static class SeedData
     }
 
     /// <summary>Idempotent craft opcode registry — referenced by <see cref="CraftController"/> destructive gates.</summary>
-    private static async Task EnsureCraftCommandTypesSeedAsync(HostPlatformDbContext db, CancellationToken ct)
+    private static async Task EnsureCraftCommandTypesSeedAsync(HostPlatformDbContext db, CancellationToken ct, SeedExecutionEvidence? evidence)
     {
         foreach (var (code, display, destructive, simOnly, notes) in new (string Code, string Display, bool Destructive,
                      bool SimOnly, string Notes)[]
@@ -693,7 +712,7 @@ public static class SeedData
                          "Intent-only until NCC/DLOG channel certified."),
                  })
         {
-            if (await db.CraftCommandTypes.AnyAsync(t => t.Code == code, ct))
+            if (SeedExecutionEvidence.Decide(evidence, "code-exists", await db.CraftCommandTypes.AnyAsync(t => t.Code == code, ct)))
                 continue;
             db.CraftCommandTypes.Add(new CraftCommandType
             {
@@ -708,10 +727,11 @@ public static class SeedData
         await db.SaveChangesAsync(ct);
     }
 
-    private static async Task CloseDemoSessionAsync(HostPlatformDbContext db, CancellationToken ct)
+    private static async Task CloseDemoSessionAsync(HostPlatformDbContext db, CancellationToken ct, SeedExecutionEvidence? evidence)
     {
         var demo = await db.NccSessions.FirstOrDefaultAsync(
             s => s.CorrelationId == "ncc-seed" && s.Status == NccSessionStatus.Active, ct);
+        evidence?.Decision("active-seed-session-absent", demo == null);
         if (demo == null)
             return;
         demo.Status = NccSessionStatus.Closed;
@@ -719,9 +739,9 @@ public static class SeedData
         await db.SaveChangesAsync(ct);
     }
 
-    private static async Task EnsureDlogMessageTypesAsync(HostPlatformDbContext db, CancellationToken ct)
+    private static async Task EnsureDlogMessageTypesAsync(HostPlatformDbContext db, CancellationToken ct, SeedExecutionEvidence? evidence)
     {
-        if (await db.DlogMessageTypes.AnyAsync(ct))
+        if (SeedExecutionEvidence.Decide(evidence, "registry-nonempty", await db.DlogMessageTypes.AnyAsync(ct)))
             return;
 
         foreach (var e in DlogMessageTypeRegistry.AllEntries)

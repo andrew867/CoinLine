@@ -34,6 +34,7 @@ public static class SeedContractService
         string packageRoot, Func<CancellationToken, Task> provisionLogin, CancellationToken ct = default)
     {
         manifest.Validate();
+        var evidence = new SeedExecutionEvidence();
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         await db.Database.ExecuteSqlRawAsync("SELECT pg_advisory_xact_lock(764622613901)", ct);
         var installed = await FindAsync(db, ct);
@@ -58,7 +59,9 @@ public static class SeedContractService
             // Report any drift before existing repair code could touch it.
             var before = await ReportAsync(db, ct);
             if (before.Drift.Length != 0) throw new InvalidOperationException("Owned seed data has drift; inspect the seed report before applying again.");
-            await SeedData.EnsureSeedAsync(db, state.EnableDemoData, ct);
+            await SeedData.EnsureSeedAsync(db, state.EnableDemoData, ct, evidence);
+            SeedExecutionEvidence.Persist(db, evidence.Receipt("console-repeat"));
+            await db.SaveChangesAsync(ct);
             await transaction.CommitAsync(ct);
             return state;
         }
@@ -66,18 +69,20 @@ public static class SeedContractService
         if (current.Count != 0) throw new InvalidOperationException("First seed apply requires an empty independent database.");
         if (manifest.Records.Count == 0)
         {
-            await provisionLogin(ct);
-            await SeedData.EnsureSeedAsync(db, manifest.EnableDemoData, ct);
+            await evidence.RunAsync(db, "InteractiveProvisioner", () => provisionLogin(ct), ct);
+            await SeedData.EnsureSeedAsync(db, manifest.EnableDemoData, ct, evidence);
             if (manifest.EnableDemoData && manifest.DemoBundleDirectory != null)
-                await DemoConfigurationSeed.EnsureAsync(db, Path.Combine(packageRoot, manifest.DemoBundleDirectory), ct);
+                await evidence.RunAsync(db, "DemoConfigurationSeed", () => DemoConfigurationSeed.EnsureAsync(db,
+                    Path.Combine(packageRoot, manifest.DemoBundleDirectory), ct), ct);
         }
         else
         {
-            await SeedContractGraph.ImportAsync(db, manifest, packageRoot, ct);
+            await evidence.RunAsync(db, "GraphImport", () => SeedContractGraph.ImportAsync(db, manifest, packageRoot, ct), ct);
             var users = await db.OperatorAccounts.ToArrayAsync(ct);
             if (users.Length != 1 || users[0].Username != manifest.InteractiveUsername)
                 throw new InvalidOperationException("Exported seed must contain only its declared interactive operator.");
-            await provisionLogin(ct);
+            await evidence.RunAsync(db, "InteractiveProvisioner", () => provisionLogin(ct), ct);
+            foreach (var receipt in manifest.ExecutionReceipts) SeedExecutionEvidence.Persist(db, receipt);
         }
         var capture = SeedContractGraph.Capture(await SeedContractGraph.ReadAllAsync(db, ct));
         var ownership = new SeedOwnership
@@ -88,6 +93,7 @@ public static class SeedContractService
         };
         db.AuditEvents.Add(new AuditEvent { Category = "seed-contract", Action = "apply", Resource = ContractId,
             DetailJson = SeedContractJson.Serialize(ownership) });
+        SeedExecutionEvidence.Persist(db, evidence.Receipt(manifest.Records.Count == 0 ? "console-apply" : "console-import"));
         await db.SaveChangesAsync(ct);
         await transaction.CommitAsync(ct);
         return ownership;
@@ -127,9 +133,13 @@ public static class SeedContractService
         var unowned = new SortedDictionary<string, int>(all.Where(row => !SeedContractGraph.IsOwnership(row) &&
             !state.Rows.Any(owned => owned.Entity == row.Name && owned.RuntimeId == row.RuntimeId))
             .GroupBy(row => row.Name).ToDictionary(group => group.Key, group => group.Count()), StringComparer.Ordinal);
+        var receipts = all.Where(row => row.Entity is AuditEvent { Category: SeedExecutionEvidence.Category, Resource: ContractId })
+            .Select(row => JsonSerializer.Deserialize<SeedExecutionReceipt>(((AuditEvent)row.Entity).DetailJson, SeedContractJson.Options)!)
+            .OrderBy(row => row.RunId).ToArray();
+        foreach (var receipt in receipts) SeedExecutionEvidence.Validate(receipt);
         return new(1, ContractId, state.Bank, "bank-service alpha verified; native positive settlement remains PAY-01",
             Producers, state.Rows.Select(row => new SeedMapping(row.LogicalId, row.Entity, row.RuntimeId)).ToArray(),
-            payloads, drift.ToArray(), unowned);
+            payloads, drift.ToArray(), unowned) { ExecutionReceipts = receipts };
     }
 
     public static async Task ExportAsync(HostPlatformDbContext db, string directory, CancellationToken ct = default)
@@ -141,7 +151,8 @@ public static class SeedContractService
         var records = SeedContractGraph.Capture(Owned(await SeedContractGraph.ReadAllAsync(db, ct), installed.State))
             .Select(pair => pair.Record).ToList();
         var manifest = new SeedContractManifest { EnableDemoData = installed.State.EnableDemoData,
-            InteractiveUsername = installed.State.InteractiveUsername, Records = records };
+            InteractiveUsername = installed.State.InteractiveUsername, Records = records,
+            ExecutionReceipts = report.ExecutionReceipts.ToList(), ExecutionReceiptsSha256 = SeedContractJson.Hash(report.ExecutionReceipts) };
         if (File.Exists(Path.Combine(directory, "manifest.json")))
         {
             var existing = SeedContractFiles.ReadManifest(directory);
