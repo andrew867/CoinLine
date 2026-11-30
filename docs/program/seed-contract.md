@@ -25,10 +25,10 @@ The API executable supports explicit console commands. They finish before listen
 | --- | --- |
 | `--seed-command apply` | First use requires an empty independent database. Runs the recipe or imports its complete exported graph, then records logical ownership. Repeat preserves identities and existing data; drift refuses application. |
 | `--seed-command report` | Reads ownership, payload lengths/hashes, changed or missing rows and counts of unrelated rows. Does not change configuration. |
-| `--seed-command export` | Writes a new private package containing every owned row, relationship and exact binary, with message payload and package digests. Refuses drift and existing export paths. Runtime rows are excluded. |
+| `--seed-command export` | Writes a private package containing every owned row, relationship and exact binary, with message payload and package digests. Repeating the same export verifies and reuses identical files. Refuses drift or a different package at the destination. Runtime rows are excluded. |
 | `--seed-command reset-login` | Changes only the declared user's password and session generation using a stable explicit request UUID. Old sessions are revoked. A repeated current request keeps the same replacement; a superseded request fails. |
 
-Every command takes `--seed-directory` and `--seed-receipts`. For apply, the directory contains an input manifest. For export it must be new. Reports and protected interactive receipts are written to the receipt directory.
+Every command takes `--seed-directory` and `--seed-receipts`. For apply, the directory contains an input manifest. For export it must be new or contain the identical verified package. Reports and protected interactive receipts are written to the receipt directory.
 
 For example, repeat the same seed and export its complete graph:
 

@@ -142,6 +142,22 @@ public static class SeedContractService
             .Select(pair => pair.Record).ToList();
         var manifest = new SeedContractManifest { EnableDemoData = installed.State.EnableDemoData,
             InteractiveUsername = installed.State.InteractiveUsername, Records = records };
+        if (File.Exists(Path.Combine(directory, "manifest.json")))
+        {
+            var existing = SeedContractFiles.ReadManifest(directory);
+            foreach (var record in existing.Records)
+            {
+                foreach (var (name, binary) in record.Binaries)
+                    record.Values[name] = JsonSerializer.SerializeToElement(SeedContractFiles.ReadBinary(directory, binary));
+                record.Binaries.Clear();
+            }
+            if (existing.Bank != manifest.Bank || existing.InteractiveUsername != manifest.InteractiveUsername ||
+                existing.EnableDemoData != manifest.EnableDemoData ||
+                SeedContractJson.Hash(existing.Records) != SeedContractJson.Hash(manifest.Records))
+                throw new InvalidOperationException("Export destination contains a different package; existing files were preserved.");
+            await transaction.CommitAsync(ct);
+            return;
+        }
         SeedContractFiles.Export(directory, manifest);
         await transaction.CommitAsync(ct);
     }

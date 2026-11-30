@@ -30,6 +30,11 @@ public sealed class SeedContractTests
         Assert.Equal(baselineIds, repeated.Mappings.OrderBy(row => row.LogicalId));
         var export = Path.Combine(first.Directory, "export");
         await SeedContractService.ExportAsync(first.Db, export);
+        var exportText = File.ReadAllText(Path.Combine(export,"manifest.json"));
+        var exportWriteTime = File.GetLastWriteTimeUtc(Path.Combine(export,"manifest.json"));
+        await SeedContractService.ExportAsync(first.Db, export);
+        Assert.Equal(exportText,File.ReadAllText(Path.Combine(export,"manifest.json")));
+        Assert.Equal(exportWriteTime,File.GetLastWriteTimeUtc(Path.Combine(export,"manifest.json")));
         var imported = SeedContractFiles.ReadManifest(export);
         Assert.DoesNotContain("PasswordHash", File.ReadAllText(Path.Combine(export,"manifest.json")));
         Assert.NotEmpty(imported.Records.SelectMany(row => row.Binaries.Values));

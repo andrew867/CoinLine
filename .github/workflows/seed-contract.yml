@@ -46,6 +46,7 @@ jobs:
         run: |
           docker compose -f docker/compose.seed-contract.yml run --rm seed
           docker compose -f docker/compose.seed-contract.yml run --rm seed --seed-command export --seed-directory /var/coinline/payloads/seed/export --seed-receipts /var/coinline/payloads/seed/receipts
+          docker compose -f docker/compose.seed-contract.yml run --rm seed --seed-command export --seed-directory /var/coinline/payloads/seed/export --seed-receipts /var/coinline/payloads/seed/receipts
           docker compose -f docker/compose.seed-contract.yml run --rm verifier
       - name: Restore exported graph into another empty database and sign in
         run: |

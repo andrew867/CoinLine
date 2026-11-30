@@ -34,6 +34,8 @@ CoinLine's supported runtime migration remains A0. Candidate freeze follows A1 a
 
 The ownership capture rejects an unreviewed nonempty entity type. Runtime additions appear only as unrelated-row counts. The default eight short payloads are the original host fixtures, with their existing qualification limits; they are not a complete terminal INSTALL dataset. Optional native bundles use their existing profile validation and remain operator-authored configuration drafts.
 
+Repeat export is also covered in the current PR's PostgreSQL and detached checks: an identical existing package returns successfully without rewriting files, while changed data or corrupted payloads are refused. Use the [current PR checks](https://github.com/andrew867/CoinLine/pull/226/checks) for this follow-up beyond the recorded initial candidate.
+
 ## Reproduction and retained results
 
 The focused workflow runs `dotnet test backend/tests/HostPlatform.Tests.Integration/HostPlatform.Tests.Integration.csproj -c Release --filter FullyQualifiedName~SeedContractTests` against an independent PostgreSQL 16 service. The full backend workflow restores tools, builds `HostPlatform.sln` and runs every included test project with the PostgreSQL integration connection configured.
