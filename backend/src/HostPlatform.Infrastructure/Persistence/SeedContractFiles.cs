@@ -44,6 +44,7 @@ public static class SeedContractFiles
             if (result.DemoBundleDirectory != "demo-bundle") throw new InvalidOperationException("Invalid demo bundle directory.");
             DemoConfigurationSeed.ReadBundle(Path.Combine(directory, result.DemoBundleDirectory));
         }
+        if (result.StarterRecipe != null) CompleteStarterSeed.Read(Path.GetFullPath(directory));
         foreach (var record in result.Records)
             foreach (var binary in record.Binaries.Values) ReadBinary(directory, binary);
         return result;

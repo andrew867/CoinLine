@@ -109,6 +109,14 @@ public static class DemoConfigurationSeed
     public static async Task EnsureAsync(HostPlatformDbContext db, string directory, CancellationToken ct = default)
     {
         var bundle = ReadBundleDetails(directory);
+        await EnsureBundleAsync(db, bundle, ct);
+    }
+
+    internal static Task EnsureStartersAsync(HostPlatformDbContext db, Starter[] starters, CancellationToken ct) =>
+        EnsureBundleAsync(db, new(starters, []), ct);
+
+    private static async Task EnsureBundleAsync(HostPlatformDbContext db, Bundle bundle, CancellationToken ct)
+    {
         var starters = bundle.Starters;
         var names = starters.Select(row => row.Name).Concat(bundle.Superseded.SelectMany(row => new[] { PreviousName(row), ReplacementName(row) })).ToArray();
         var existing = await db.TableSets.Include(row => row.Versions).ThenInclude(row => row.TableDefinition)

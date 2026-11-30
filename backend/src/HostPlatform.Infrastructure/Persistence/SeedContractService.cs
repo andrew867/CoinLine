@@ -17,7 +17,8 @@ public static class SeedContractService
         new("RatingRepair", "Demo off or existing customer; missing version/rules/destination/classes"),
         new("CardCatalogueAndBalances", "Missing products/types; orphan balance repair; first lab account only"),
         new("LabInstallSetAndAssignment", "Demo enabled; known sample terminal; missing set or assignment"),
-        new("DemoConfigurationSeed", "Demo enabled and optional verified bundle; initial/expanded/superseded/editor collision branches")
+        new("DemoConfigurationSeed", "Demo enabled and optional verified bundle; initial/expanded/superseded/editor collision branches"),
+        new("CompleteStarterSeed", "Explicit complete recipe only; requires all expanded defaults/references, frozen card pack and separate native templates")
     ];
 
     public static async Task<(AuditEvent Marker, SeedOwnership State)?> FindAsync(HostPlatformDbContext db, CancellationToken ct)
@@ -27,6 +28,7 @@ public static class SeedContractService
         var state = JsonSerializer.Deserialize<SeedOwnership>(marker.DetailJson, SeedContractJson.Options)!;
         if (state.SchemaVersion != 1 || state.ContractId != ContractId || state.Bank != SeedBankContract.Alpha1)
             throw new InvalidOperationException("Unsupported installed seed ownership.");
+        if (state.StarterProvenance != null) CompleteStarterSeed.ValidateProvenance(state.StarterProvenance);
         return (marker, state);
     }
 
@@ -34,6 +36,8 @@ public static class SeedContractService
         string packageRoot, Func<CancellationToken, Task> provisionLogin, CancellationToken ct = default)
     {
         manifest.Validate();
+        var starters = manifest.StarterRecipe == null ? null : CompleteStarterSeed.Read(Path.GetFullPath(packageRoot));
+        var provenance = starters?.Provenance ?? manifest.StarterProvenance;
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         await db.Database.ExecuteSqlRawAsync("SELECT pg_advisory_xact_lock(764622613901)", ct);
         var installed = await FindAsync(db, ct);
@@ -42,6 +46,8 @@ public static class SeedContractService
             var state = installed.Value.State;
             if (manifest.InteractiveUsername != state.InteractiveUsername || manifest.EnableDemoData != state.EnableDemoData)
                 throw new InvalidOperationException("Installed seed options differ; no data was overwritten.");
+            if (SeedContractJson.Hash(provenance) != SeedContractJson.Hash(state.StarterProvenance))
+                throw new InvalidOperationException("Installed starter recipe or inputs differ; no data was overwritten.");
             if (manifest.Records.Count > 0)
             {
                 var expected = manifest.Records.Select(record =>
@@ -70,6 +76,7 @@ public static class SeedContractService
             await SeedData.EnsureSeedAsync(db, manifest.EnableDemoData, ct);
             if (manifest.EnableDemoData && manifest.DemoBundleDirectory != null)
                 await DemoConfigurationSeed.EnsureAsync(db, Path.Combine(packageRoot, manifest.DemoBundleDirectory), ct);
+            if (starters != null) await CompleteStarterSeed.ApplyAsync(db, starters, ct);
         }
         else
         {
@@ -83,6 +90,7 @@ public static class SeedContractService
         var ownership = new SeedOwnership
         {
             ContractId = ContractId, EnableDemoData = manifest.EnableDemoData, InteractiveUsername = manifest.InteractiveUsername,
+            StarterProvenance = provenance,
             Rows = capture.Select(pair => new SeedOwnedRow(pair.Row.Name, pair.Record.LogicalId, pair.Row.RuntimeId,
                 SeedContractGraph.Fingerprint(pair.Record))).ToList()
         };
@@ -103,6 +111,8 @@ public static class SeedContractService
         var all = await SeedContractGraph.ReadAllAsync(db, ct);
         var ownedRows = Owned(all, state);
         var drift = new List<SeedDrift>();
+        if (state.StarterProvenance != null && SeedContractJson.Hash(state.StarterProvenance.Catalogues) != SeedContractJson.Hash(CompleteStarterSeed.Catalogues()))
+            drift.Add(new("coinline.v1/catalogues", "runtime-catalogue-drift"));
         List<(SeedContractGraph.Row Row, SeedEntityRecord Record)> captured;
         try { captured = SeedContractGraph.Capture(ownedRows); }
         catch (InvalidOperationException)
@@ -129,7 +139,7 @@ public static class SeedContractService
             .GroupBy(row => row.Name).ToDictionary(group => group.Key, group => group.Count()), StringComparer.Ordinal);
         return new(1, ContractId, state.Bank, "bank-service alpha verified; native positive settlement remains PAY-01",
             Producers, state.Rows.Select(row => new SeedMapping(row.LogicalId, row.Entity, row.RuntimeId)).ToArray(),
-            payloads, drift.ToArray(), unowned);
+            payloads, drift.ToArray(), unowned, state.StarterProvenance);
     }
 
     public static async Task ExportAsync(HostPlatformDbContext db, string directory, CancellationToken ct = default)
@@ -141,7 +151,8 @@ public static class SeedContractService
         var records = SeedContractGraph.Capture(Owned(await SeedContractGraph.ReadAllAsync(db, ct), installed.State))
             .Select(pair => pair.Record).ToList();
         var manifest = new SeedContractManifest { EnableDemoData = installed.State.EnableDemoData,
-            InteractiveUsername = installed.State.InteractiveUsername, Records = records };
+            InteractiveUsername = installed.State.InteractiveUsername, Records = records,
+            StarterProvenance = installed.State.StarterProvenance };
         if (File.Exists(Path.Combine(directory, "manifest.json")))
         {
             var existing = SeedContractFiles.ReadManifest(directory);
@@ -153,6 +164,7 @@ public static class SeedContractService
             }
             if (existing.Bank != manifest.Bank || existing.InteractiveUsername != manifest.InteractiveUsername ||
                 existing.EnableDemoData != manifest.EnableDemoData ||
+                SeedContractJson.Hash(existing.StarterProvenance) != SeedContractJson.Hash(manifest.StarterProvenance) ||
                 SeedContractJson.Hash(existing.Records) != SeedContractJson.Hash(manifest.Records))
                 throw new InvalidOperationException("Export destination contains a different package; existing files were preserved.");
             await transaction.CommitAsync(ct);

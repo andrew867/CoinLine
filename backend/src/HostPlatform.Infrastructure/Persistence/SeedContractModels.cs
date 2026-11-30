@@ -21,6 +21,8 @@ public sealed class SeedContractManifest
     public List<SeedEntityRecord> Records { get; set; } = [];
     public string? RecordsSha256 { get; set; }
     public string? DemoBundleDirectory { get; set; }
+    public string? StarterRecipe { get; set; }
+    public SeedStarterProvenance? StarterProvenance { get; set; }
 
     public void Validate()
     {
@@ -34,6 +36,12 @@ public sealed class SeedContractManifest
             throw new InvalidOperationException("Seed record manifest digest mismatch.");
         if (Records.Select(r => r.LogicalId).Distinct().Count() != Records.Count)
             throw new InvalidOperationException("Duplicate seed logical identity.");
+        if (StarterRecipe != null && (StarterRecipe != CompleteStarterSeed.RecipeId || !EnableDemoData ||
+            DemoBundleDirectory != "demo-bundle" || Records.Count != 0 || StarterProvenance != null))
+            throw new InvalidOperationException("The complete starter recipe requires a new demo graph and its complete native bundle.");
+        if (StarterProvenance != null && (Records.Count == 0 || StarterProvenance.RecipeId != CompleteStarterSeed.RecipeId))
+            throw new InvalidOperationException("Starter provenance is only valid with its exported owned graph.");
+        if (StarterProvenance != null) CompleteStarterSeed.ValidateProvenance(StarterProvenance);
     }
 }
 
@@ -58,6 +66,7 @@ public sealed class SeedOwnership
     public Guid? LastCredentialResetId { get; set; }
     public List<Guid> CredentialResetIds { get; set; } = [];
     public List<SeedOwnedRow> Rows { get; set; } = [];
+    public SeedStarterProvenance? StarterProvenance { get; set; }
 }
 
 public sealed record SeedProducer(string Id, string Condition);
@@ -66,7 +75,8 @@ public sealed record SeedMapping(string LogicalId, string Entity, string Runtime
 public sealed record SeedPayloadReport(string LogicalId, int Length, string Sha256);
 public sealed record SeedContractReport(int SchemaVersion, string ContractId, SeedBankContract Bank,
     string PaymentQualification, SeedProducer[] Producers, SeedMapping[] Mappings,
-    SeedPayloadReport[] Payloads, SeedDrift[] Drift, SortedDictionary<string, int> UnownedRows);
+    SeedPayloadReport[] Payloads, SeedDrift[] Drift, SortedDictionary<string, int> UnownedRows,
+    SeedStarterProvenance? StarterProvenance = null);
 
 public static class SeedContractJson
 {

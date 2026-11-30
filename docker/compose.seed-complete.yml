@@ -1,0 +1,18 @@
+# Complete recipe input, separate from all running Manager storage.
+services:
+  complete-input:
+    image: python:3.12-slim
+    entrypoint: ["python", "/repo/scripts/prepare-complete-seed.py"]
+    command: ["--output", "/prepared/input", "--owner-uid", "10001", "--owner-gid", "10001"]
+    volumes:
+      - ..:/repo:ro
+      - complete-input:/prepared
+  seed:
+    depends_on:
+      complete-input:
+        condition: service_completed_successfully
+    command: ["--seed-command", "apply", "--seed-directory", "/prepared/input", "--seed-receipts", "/var/coinline/payloads/seed/receipts"]
+    volumes:
+      - complete-input:/prepared:ro
+volumes:
+  complete-input:

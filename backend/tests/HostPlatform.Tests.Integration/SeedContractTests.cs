@@ -5,12 +5,168 @@ using HostPlatform.Infrastructure;
 using HostPlatform.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Npgsql;
+using HostPlatform.Infrastructure.Tables;
+using HostPlatform.Protocols.Tables;
 
 namespace HostPlatform.Tests.Integration;
 
 [Collection("PostgreSQL integration")]
 public sealed class SeedContractTests
 {
+    [PostgresIntegrationFact]
+    public async Task Complete_starter_recipe_preserves_every_source_and_reference_without_activation()
+    {
+        await using var harness = await Harness.CreateAsync();
+        var root = CompleteRecipeFixture(harness.Directory);
+        var manifest = SeedContractFiles.ReadManifest(root);
+        var expected = DemoConfigurationSeed.ReadBundle(Path.Combine(root, "demo-bundle"));
+        var prepared = CompleteStarterSeed.Read(root);
+        await harness.Apply(manifest, root);
+        var all = await harness.Db.TableSets.Include(row => row.Versions).ThenInclude(row => row.TableDefinition)
+            .Include(row => row.Versions).ThenInclude(row => row.TablePayload).ToArrayAsync();
+        foreach (var starter in expected.Concat(prepared.Starters))
+        {
+            var set = Assert.Single(all, row => row.Name == starter.Name);
+            Assert.Equal(TableSetStatus.Draft, set.Status);
+            Assert.Equal(starter.IsDefault, set.IsDefault);
+            Assert.Equal(starter.Records.Count, set.Versions.Count);
+            foreach (var (number, raw) in starter.Records)
+                Assert.Equal(raw, TableDistributionService.GetEffectivePayload(Assert.Single(set.Versions, row => row.TableDefinition!.TableNumber == number)));
+        }
+        var frozen = prepared.Starters.Single(row => row.Name == CompleteStarterSeed.LaterName);
+        var earlier = prepared.Starters.Single(row => row.Name == CompleteStarterSeed.EarlierName);
+        Assert.False(frozen.Records[93].AsSpan().SequenceEqual(earlier.Records[93]));
+        Assert.Equal(new[] { 22, 23, 93 }, earlier.Records.Keys.Order());
+        Assert.Equal(new[] { 93, 134, 135 }, frozen.Records.Keys.Order());
+        Assert.Empty(await harness.Db.ScheduledTableDownloads.ToArrayAsync());
+        Assert.Empty(await harness.Db.DownloadBatches.ToArrayAsync());
+        var assignedSet = await harness.Db.TerminalTableAssignments.Select(row => row.TableSetId).SingleAsync();
+        Assert.DoesNotContain(all.Where(row => expected.Any(source => source.Name == row.Name) ||
+            prepared.Starters.Any(source => source.Name == row.Name)), row => row.Id == assignedSet);
+        var regional = await harness.Db.RatePlans.Include(row => row.Versions)
+            .SingleAsync(row => row.Name == CompleteStarterSeed.RegionalName);
+        Assert.Null(regional.PublishedVersionId);
+        var report = await SeedContractService.ReportAsync(harness.Db);
+        Assert.Empty(report.Drift); Assert.Empty(report.UnownedRows);
+        Assert.Equal(17, report.StarterProvenance!.Inputs.Length);
+        Assert.Equal(9, report.StarterProvenance.Catalogues.Single(row => row.Id == "smartcard-application-reference-v1").Count);
+        Assert.All(report.StarterProvenance.Inputs.Where(row => row.Group == "card-carrier-templates"), row => Assert.False(row.InstallEligible));
+        using var sourceManifest = JsonDocument.Parse(File.ReadAllText(Path.Combine(root,"gpm103-lab/manifest.json")));
+        var storedHashes = report.Payloads.Select(row => row.Sha256).ToHashSet();
+        foreach (var entry in sourceManifest.RootElement.GetProperty("entries").EnumerateArray())
+            Assert.Contains(entry.GetProperty("sha256").GetString()!, storedHashes);
+        var text = SeedContractJson.Serialize(report);
+        using var cardManifest = JsonDocument.Parse(File.ReadAllText(Path.Combine(root,"gpm103-lab/manifest.json")));
+        Assert.DoesNotContain(cardManifest.RootElement.GetProperty("identity").GetProperty("lab_key_hex").GetString()!, text);
+        var mappings = report.Mappings;
+        await harness.Apply(manifest, root);
+        Assert.Equal(mappings, (await SeedContractService.ReportAsync(harness.Db)).Mappings);
+        Assert.Equal(assignedSet, await harness.Db.TerminalTableAssignments.Select(row => row.TableSetId).SingleAsync());
+        var original = all.Single(row => row.Name == CompleteStarterSeed.LaterName).Versions.First();
+        var editedBytes = original.TablePayload!.RawContent.ToArray(); editedBytes[1] ^= 1;
+        original.TablePayload.RawContent = editedBytes;
+        await harness.Db.SaveChangesAsync();
+        await Assert.ThrowsAsync<InvalidOperationException>(() => harness.Apply(manifest, root));
+        Assert.Contains((await SeedContractService.ReportAsync(harness.Db)).Drift, row => row.Status == "changed");
+    }
+
+    [PostgresIntegrationFact]
+    public async Task Complete_recipe_export_reimport_retains_evidence_and_all_payloads()
+    {
+        await using var first = await Harness.CreateAsync();
+        await using var second = await Harness.CreateAsync();
+        var root = CompleteRecipeFixture(first.Directory);
+        await first.Apply(SeedContractFiles.ReadManifest(root), root);
+        var before = await SeedContractService.ReportAsync(first.Db);
+        var exported = Path.Combine(first.Directory,"complete-export");
+        await SeedContractService.ExportAsync(first.Db, exported);
+        await SeedContractService.ExportAsync(first.Db, exported);
+        var package = SeedContractFiles.ReadManifest(exported);
+        Assert.Null(package.StarterRecipe);
+        Assert.NotNull(package.StarterProvenance);
+        await second.Apply(package, exported);
+        var after = await SeedContractService.ReportAsync(second.Db);
+        Assert.Empty(after.Drift);
+        Assert.Equal(before.Payloads, after.Payloads);
+        Assert.Equal(SeedContractJson.Hash(before.StarterProvenance), SeedContractJson.Hash(after.StarterProvenance));
+        Assert.Equal(before.Mappings.Select(row => row.LogicalId), after.Mappings.Select(row => row.LogicalId));
+        await second.Apply(package, exported);
+    }
+
+    [Fact]
+    public void Complete_recipe_refuses_wrong_profile_corrupt_bytes_and_missing_tranches()
+    {
+        var root = CompleteRecipeFixture(Path.Combine(Path.GetTempPath(),"coinline-complete-negative",Guid.NewGuid().ToString("N")));
+        var prepared = CompleteStarterSeed.Read(root);
+        CompleteStarterSeed.ValidateProvenance(prepared.Provenance);
+        foreach (var starter in prepared.Starters.Where(row => row.Name is CompleteStarterSeed.EarlierName or CompleteStarterSeed.LaterName))
+        {
+            var number = starter.Name == CompleteStarterSeed.EarlierName ? 22 : 134;
+            var profile = number == 22 ? NativeTableLayouts.MultiPay : NativeTableLayouts.Later;
+            var frozen = starter.Records[number];
+            var layout = NativeTableLayouts.Find(number, frozen, profile)!;
+            Assert.Equal(new byte[] { 0x91,0x11,0x00,0x91,0x11,0x99 }, frozen[1..7]);
+            Assert.Equal("911100", layout.Sections.SelectMany(row => row.Fields).Single(row => row.Key == "card-0.start").Read(frozen));
+            Assert.Equal("911199", layout.Sections.SelectMany(row => row.Fields).Single(row => row.Key == "card-0.end").Read(frozen));
+            var original = File.ReadAllBytes(Path.Combine(root,"gpm103-lab",$"mt{number:D3}.bin"));
+            Assert.Equal(original[7..], frozen[7..]);
+            Assert.Equal(new[] {1,2,4,5,6}, Enumerable.Range(0,original.Length).Where(index => original[index] != frozen[index]));
+            Assert.Equal(frozen, layout.Apply(frozen, new Dictionary<string,string>()));
+            var edited = layout.Apply(frozen, new Dictionary<string,string> { ["card-0.reference"] = "2" });
+            var expected = frozen.ToArray(); expected[32] = 2;
+            Assert.Equal(expected, edited);
+            Assert.Equal(frozen, NativeTableLayouts.Find(number,edited,profile)!.Apply(edited,
+                new Dictionary<string,string> { ["card-0.reference"] = "1" }));
+        }
+        var invalid = prepared.Provenance with { Inputs = prepared.Provenance.Inputs.Select((row,index) => index == 0 ? row with { Group = "unreviewed-value" } : row).ToArray() };
+        Assert.Throws<InvalidOperationException>(() => CompleteStarterSeed.ValidateProvenance(invalid));
+        var fieldsPath = Path.Combine(root,"gpm103-lab/maximizer-mt93-mt134-gpm103-seed.json");
+        var fieldsText = File.ReadAllText(fieldsPath);
+        var fieldDocument = System.Text.Json.Nodes.JsonNode.Parse(fieldsText)!;
+        fieldDocument["records"]!["22"]!["editor_fields"]!["card-0.discount"] = "1";
+        File.WriteAllText(fieldsPath, fieldDocument.ToJsonString());
+        Assert.Throws<InvalidOperationException>(() => CompleteStarterSeed.Read(root));
+        File.WriteAllText(fieldsPath, fieldsText);
+        var manifestPath = Path.Combine(root,"gpm103-lab/manifest.json");
+        var originalManifest = File.ReadAllText(manifestPath);
+        var wrongProfile = originalManifest.Replace("\"earlier\"", "\"later\"", StringComparison.Ordinal);
+        Assert.NotEqual(originalManifest, wrongProfile);
+        File.WriteAllText(manifestPath, wrongProfile);
+        Assert.Throws<InvalidOperationException>(() => CompleteStarterSeed.Read(root));
+        File.WriteAllText(manifestPath, originalManifest);
+        var binaryPath = Path.Combine(root,"gpm103-lab/mt134.bin");
+        var bytes = File.ReadAllBytes(binaryPath); var corrupt = bytes.ToArray(); corrupt[0] = 22;
+        File.WriteAllBytes(binaryPath, corrupt);
+        Assert.Throws<InvalidOperationException>(() => CompleteStarterSeed.Read(root));
+        File.WriteAllBytes(binaryPath, bytes);
+        var earlierTemplate = Path.Combine(root,"card-carrier-templates/mt093-earlier.bin");
+        File.Move(earlierTemplate, earlierTemplate + ".held");
+        Assert.Throws<InvalidOperationException>(() => CompleteStarterSeed.Read(root));
+    }
+
+    private static string CompleteRecipeFixture(string directory)
+    {
+        var root = Path.Combine(directory,"complete-input");
+        var supplied = Environment.GetEnvironmentVariable("COINLINE_TEST_COMPLETE_SEED_INPUT");
+        if (!string.IsNullOrWhiteSpace(supplied))
+        {
+            Copy(supplied, root);
+            return root;
+        }
+        var fixture = DemoConfigurationSeedTests.ExpandedFixture();
+        Copy(fixture.Directory, Path.Combine(root,"demo-bundle"));
+        var repository = new DirectoryInfo(AppContext.BaseDirectory);
+        while (repository != null && !File.Exists(Path.Combine(repository.FullName,"fixtures/tables/gpm103-lab/manifest.json")))
+            repository = repository.Parent;
+        if (repository == null) throw new InvalidOperationException("The checked-in frozen card fixtures are required.");
+        Copy(Path.Combine(repository.FullName,"fixtures/tables/gpm103-lab"),Path.Combine(root,"gpm103-lab"));
+        Copy(Path.Combine(repository.FullName,"fixtures/tables/card-carrier-inactive"),Path.Combine(root,"card-carrier-templates"));
+        Copy(Path.Combine(repository.FullName,"fixtures/tables/gpm103-lab-packed-v2"),Path.Combine(root,"gpm103-lab-packed-v2"));
+        File.WriteAllText(Path.Combine(root,"manifest.json"),SeedContractJson.Serialize(new SeedContractManifest
+        { DemoBundleDirectory = "demo-bundle", StarterRecipe = CompleteStarterSeed.RecipeId }));
+        return root;
+    }
+
     [PostgresIntegrationFact]
     public async Task Complete_startup_graph_exports_reimports_and_repeats_with_stable_logical_ids()
     {
