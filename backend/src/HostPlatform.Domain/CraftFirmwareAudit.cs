@@ -88,8 +88,12 @@ public class FirmwareUpdateJob : AuditableEntity
     public string? ApprovedArtifactSha256Hex { get; set; }
     public long? ApprovedArtifactSizeBytes { get; set; }
     public int IncomingAttemptLimit { get; set; } = 1;
+    /// <summary>One-shot packet cutoff for the first accepted reason-1 incoming session; zero disables injection.</summary>
+    public int IncomingInterruptAfterPackets { get; set; }
     public int IncomingAttemptCount { get; set; }
     public bool IncomingRetryEligible { get; set; }
+    public Guid? ApprovedCompatibilityRuleId { get; set; }
+    public string? ApprovedSourceImageSha256Hex { get; set; }
     public string ApprovedByOperatorId { get; set; } = string.Empty;
     public string CancelReason { get; set; } = string.Empty;
     public ICollection<FirmwareUpdateStep> Steps { get; set; } = new List<FirmwareUpdateStep>();

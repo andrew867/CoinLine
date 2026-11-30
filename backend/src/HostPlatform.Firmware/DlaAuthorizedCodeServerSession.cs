@@ -4,7 +4,8 @@ using HostPlatform.Transport;
 namespace HostPlatform.Firmware;
 
 /// <summary>Payload and exact block grant returned by the host's independent job authorization.</summary>
-public sealed record DlaAuthorizedPayload(ReadOnlyMemory<byte> Image, string ExpectedSha256Hex, IReadOnlyList<byte> Blocks);
+public sealed record DlaAuthorizedPayload(ReadOnlyMemory<byte> Image, string ExpectedSha256Hex, IReadOnlyList<byte> Blocks,
+    int InterruptAfterPackets = 0);
 
 /// <summary>The host must match the protected request against its approved job and retained schedule. Never retain request memory.</summary>
 public delegate ValueTask<DlaAuthorizedPayload?> DlaRequestAuthorizer(ReadOnlyMemory<byte> applicationRequest, CancellationToken cancellationToken);
@@ -16,7 +17,8 @@ public sealed record DlaAuthorizedSessionOptions(TimeSpan SessionTimeout, TimeSp
 public sealed record DlaAuthorizedSessionResult(bool RequestReceived, bool AuthorizationMatched, bool TransportCompleted,
     bool ApplicationResponseSeen, bool Success, int RequestedBlockCount, IReadOnlyList<byte> DeliveredBlocks,
     int PacketsSent, string Detail, IReadOnlyList<DlaWireEvent> Events, int ExpectedPackets, int PacketsAttempted,
-    int PacketsAcknowledged = 0, string? LastTransferControl = null)
+    int PacketsAcknowledged = 0, string? LastTransferControl = null, int ConfiguredInterruptionPacket = 0,
+    int? ObservedInterruptionPacket = null)
 {
     // Counting attempts before writes prevents a partial/failed final write
     // from being mistaken for proof that the full stream was never attempted.
@@ -51,7 +53,8 @@ public static class DlaAuthorizedCodeServerSession
         var ct = deadline.Token;
         var events = new List<DlaWireEvent>();
         bool requestReceived = false, matched = false, transportCompleted = false, responseSeen = false;
-        int requestedCount = 0, packets = 0, expectedPackets = 0, attemptedPackets = 0, acknowledgedPackets = 0; byte[] delivered = [];
+        int requestedCount = 0, packets = 0, expectedPackets = 0, attemptedPackets = 0, acknowledgedPackets = 0;
+        int configuredInterruptionPacket = 0; int? observedInterruptionPacket = null; byte[] delivered = [];
         string? lastTransferControl = null;
         void Record(DlaWireEvent item)
         {
@@ -67,7 +70,7 @@ public static class DlaAuthorizedCodeServerSession
         }
         DlaAuthorizedSessionResult Result(bool success, string detail) => new(requestReceived, matched, transportCompleted,
             responseSeen, success, requestedCount, delivered, packets, detail, events.ToArray(), expectedPackets, attemptedPackets,
-            acknowledgedPackets, lastTransferControl);
+            acknowledgedPackets, lastTransferControl, configuredInterruptionPacket, observedInterruptionPacket);
 
         try
         {
@@ -97,7 +100,7 @@ public static class DlaAuthorizedCodeServerSession
                 grant.Image.Length == 0 || grant.Image.Length % DlaCodeServerSession.LogicalBlockSize != 0 ||
                 grant.Image.Length > 256 * DlaCodeServerSession.LogicalBlockSize ||
                 blocks.Any(block => block >= grant.Image.Length / DlaCodeServerSession.LogicalBlockSize) ||
-                digest is null || digest.Length != 64 || !digest.All(Uri.IsHexDigit))
+                digest is null || digest.Length != 64 || !digest.All(Uri.IsHexDigit) || grant.InterruptAfterPackets < 0)
                 return Result(false, "The authorized artifact or exact selected-block grant is invalid.");
 
             // Freeze the bytes before verification and delivery, including when the
@@ -106,12 +109,17 @@ public static class DlaAuthorizedCodeServerSession
             if (!CryptographicOperations.FixedTimeEquals(SHA256.HashData(image), Convert.FromHexString(digest)))
                 return Result(false, "The authorized artifact SHA-256 no longer matches its grant.");
             matched = true;
+            configuredInterruptionPacket = grant.InterruptAfterPackets;
             ct.ThrowIfCancellationRequested();
             var application = DlaCodeServerSession.BuildApplicationStream(image, requested);
             expectedPackets = DlaXmodemStreamSender.RequiredPacketCount(application.Length);
+            if (configuredInterruptionPacket > expectedPackets)
+                return Result(false, "The configured interruption packet is outside the authorized stream.");
             var sent = await DlaXmodemStreamSender.SendAsync(io, application, options.AckTimeoutMs,
-                options.MaximumRetries, 0, Record, ct, ordinal => attemptedPackets = Math.Max(attemptedPackets, ordinal)).ConfigureAwait(false);
+                options.MaximumRetries, configuredInterruptionPacket, Record, ct,
+                ordinal => attemptedPackets = Math.Max(attemptedPackets, ordinal)).ConfigureAwait(false);
             packets = Math.Max(packets, sent.PacketCount); transportCompleted = sent.Success;
+            if (sent.Interrupted) observedInterruptionPacket = sent.PacketCount;
             if (!sent.Success) return Result(false, sent.Detail);
             delivered = requested;
 

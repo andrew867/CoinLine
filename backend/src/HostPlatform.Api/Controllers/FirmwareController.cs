@@ -30,7 +30,8 @@ public sealed class FirmwareController(
     IOptions<DlTransportEnvironmentOptions> dlOptions,
     IOptions<PlatformOptions> platformOptions,
     IOptions<IncomingCodeServerOptions> incomingOptions,
-    IncomingCodeServerState incomingState) : ControllerBase
+    IncomingCodeServerState incomingState,
+    IncomingDlaRecoveryReportService recoveryReports) : ControllerBase
 {
     /// <summary>UI / operators — surface whether live modem flashing is enabled (default false).</summary>
     [Authorize(Policy = Policies.RequireOperator)]
@@ -583,6 +584,14 @@ public sealed class FirmwareController(
         });
     }
 
+    [Authorize(Policy = Policies.RequireOperator)]
+    [HttpGet("jobs/{id:guid}/recovery-report")]
+    public async Task<ActionResult<DlaRecoveryReport>> RecoveryReport(Guid id, CancellationToken ct)
+    {
+        try { return Ok(await recoveryReports.ReadAsync(id, ct)); }
+        catch (InvalidOperationException ex) { return Conflict(new { error = ex.Message }); }
+    }
+
     [Authorize(Policy = Policies.RequireAdmin)]
     [HttpGet("jobs/{id:guid}/code-transitions")]
     public async Task<ActionResult<object>> CodeTransitions(Guid id, CancellationToken ct)
@@ -636,7 +645,8 @@ public sealed class FirmwareController(
         }
     }
 
-    public sealed record ApproveDto(string RollbackNotes, Guid? CodeTransitionId = null, int? MaximumIncomingAttempts = null);
+    public sealed record ApproveDto(string RollbackNotes, Guid? CodeTransitionId = null, int? MaximumIncomingAttempts = null,
+        int? InterruptAfterPackets = null);
 
     [Authorize(Policy = Policies.RequireAdmin)]
     [HttpPost("jobs/{id:guid}/approve")]
@@ -644,7 +654,8 @@ public sealed class FirmwareController(
     {
         try
         {
-            await orchestrator.ApproveJobAsync(id, body.RollbackNotes, ct, body.CodeTransitionId, body.MaximumIncomingAttempts);
+            await orchestrator.ApproveJobAsync(id, body.RollbackNotes, ct, body.CodeTransitionId, body.MaximumIncomingAttempts,
+                body.InterruptAfterPackets);
             return Ok(new { id, approved = true });
         }
         catch (InvalidOperationException ex)

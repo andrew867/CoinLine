@@ -189,6 +189,32 @@ public sealed class DlaAuthorizedCodeServerSessionTests
         Assert.Contains("final control: timeout", result.Detail);
     }
 
+    [Fact]
+    public async Task Configured_packet_two_cutoff_is_observed_after_write_before_ack()
+    {
+        var image = new byte[2 * 4096];
+        var (server, terminal) = MemoryDuplexPair.CreateUnbounded();
+        await using var serverDispose = server; await using var terminalDispose = terminal;
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        var serve = DlaAuthorizedCodeServerSession.RunAsync(server, (_, _) => ValueTask.FromResult<DlaAuthorizedPayload?>(
+            new(image, Convert.ToHexString(SHA256.HashData(image)), [1], 2)), Options, timeout.Token);
+        await Send(terminal, Request(1, 1));
+        await terminal.WriteAsync(new byte[] { XmodemConstants.CrcRequest }, timeout.Token);
+        var first = new byte[1029]; await ReadExactly(terminal, first, timeout.Token);
+        await terminal.WriteAsync(new byte[] { XmodemConstants.Ack }, timeout.Token);
+        var second = new byte[1029]; await ReadExactly(terminal, second, timeout.Token);
+
+        var result = await serve.WaitAsync(timeout.Token);
+        Assert.True(result.AuthorizationMatched && result.DefinitivelyIncomplete);
+        Assert.False(result.TransportCompleted || result.Success);
+        Assert.Equal(2, result.ConfiguredInterruptionPacket);
+        Assert.Equal(2, result.ObservedInterruptionPacket);
+        Assert.Equal(2, result.PacketsAttempted);
+        Assert.Equal(1, result.PacketsAcknowledged);
+        Assert.Empty(result.DeliveredBlocks);
+        Assert.Contains("Injected disconnect after packet 2", result.Detail);
+    }
+
     private static async Task ReadExactly(IAsyncDuplexTransport peer, Memory<byte> bytes, CancellationToken ct)
     {
         while (!bytes.IsEmpty)

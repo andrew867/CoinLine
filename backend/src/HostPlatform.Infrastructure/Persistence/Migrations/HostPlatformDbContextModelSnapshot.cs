@@ -2425,6 +2425,13 @@ namespace HostPlatform.Infrastructure.Persistence.Migrations
                         .IsRequired()
                         .HasColumnType("text");
 
+                    b.Property<Guid?>("ApprovedCompatibilityRuleId")
+                        .HasColumnType("uuid");
+
+                    b.Property<string>("ApprovedSourceImageSha256Hex")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
                     b.Property<string>("CancelReason")
                         .IsRequired()
                         .HasColumnType("text");
@@ -2457,6 +2464,11 @@ namespace HostPlatform.Infrastructure.Persistence.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("integer")
                         .HasDefaultValue(1);
+
+                    b.Property<int>("IncomingInterruptAfterPackets")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasDefaultValue(0);
 
                     b.Property<bool>("IncomingRetryEligible")
                         .IsConcurrencyToken()
