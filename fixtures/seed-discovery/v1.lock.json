@@ -466,7 +466,7 @@
     {"path":"scripts/restore-postgres.ps1","sha256":"0a70e9d102dafc0bce907f2fea66beb940941716c192c4fc42209f40fb272328","branches":0,"mutations":0,"calls":[],"methods":[]},
     {"path":"scripts/restore-postgres.sh","sha256":"02e14924b45b70b83c4ba001714e0d7ebfb4fa9aa13d4cec3e48d5127b4542ac","branches":0,"mutations":0,"calls":[],"methods":[]},
     {"path":"scripts/seed_bundle.py","sha256":"f100169118c549ee593128e5cad73802b775f2583af41d812c2b4dda4693a412","branches":0,"mutations":0,"calls":[],"methods":[]},
-    {"path":"scripts/test_seed_bundle.py","sha256":"060f35cec29adfda71b6f1f777e914bd5ecd1e637c74b96aedf0178350dc0b47","branches":0,"mutations":0,"calls":[],"methods":[]},
+    {"path":"scripts/test_seed_bundle.py","sha256":"1b372ae8ab5a68b1bf71b5ba1588f7576cc682b39c2fc3469de2f9e4de3cd24b","branches":0,"mutations":0,"calls":[],"methods":[]},
     {"path":"scripts/verify-seed-contract.py","sha256":"13611fd54a36874c00e149af672f2d80cc07934d2bd92e6c8e443d46969b6297","branches":0,"mutations":0,"calls":[],"methods":[]},
     {"path":"scripts/verify-seed-discovery.py","sha256":"4dbf329fb53ba0494ac2d3afdbdd86e3062fa1b446977a06e4ed4cc0203409b0","branches":0,"mutations":0,"calls":[],"methods":[]}
   ]

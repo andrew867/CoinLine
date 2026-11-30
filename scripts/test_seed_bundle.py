@@ -77,7 +77,9 @@ class BundleDeliveryTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             seed_bundle.prepare(REPOSITORY, target)
         self.assertEqual("retain this data", retained.read_text())
-        self.assertEqual([retained], list(target.iterdir()))
+        remaining = list(target.iterdir())
+        self.assertEqual(1, len(remaining))
+        self.assertTrue(remaining[0].samefile(retained))
 
     def test_input_manifest_drift_is_not_overwritten(self):
         target = new_directory() / "input"
