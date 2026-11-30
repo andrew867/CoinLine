@@ -8,7 +8,7 @@
 
 **Priority decision:** move to .NET 10 LTS and Node.js 24 LTS before adding further features. This is the first engineering tranche and a release blocker.
 
-**Integration sequencing:** ShadyBank establishes and freezes its own alpha contract first, as part of B1. CoinLine is not feature-frozen now; necessary integration changes continue until the bank and other independent contracts are stable. The later A1 freeze is a release-candidate scope freeze, not a prohibition on integration work before that gate.
+**Integration sequencing:** ShadyBank established its independent bank-service contract in [v0.1.0-alpha.1](https://github.com/andrew867/shadybank/releases/tag/v0.1.0-alpha.1), satisfying the bank-side BANK-01 gate within its stated scope. CoinLine is not feature-frozen now; necessary integration changes continue until the bank and other independent contracts are stable. The later A1 freeze is a release-candidate scope freeze, not a prohibition on integration work before that gate. Physical card acceptance and native positive settlement remain separate B1 requirements.
 
 This plan supersedes the ordering in the historical [remaining work sequence](remaining-work-sequence.md). The [parity verification matrix](../program/parity-verification-matrix.md) remains the source of individual configuration and terminal evidence. Use the following accompanying documents for execution:
 
