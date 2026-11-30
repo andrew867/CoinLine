@@ -36,7 +36,7 @@ public static class SeedContractGraph
 
     private static readonly HashSet<string> MutableLogin = ["PasswordHash", "SessionGeneration"];
     private static readonly HashSet<string> HiddenFingerprint =
-        ["PasswordHash", "SessionGeneration", "CredentialTokenRef", "TokenReference", "CreatedAtUtc", "UpdatedAtUtc", "CreatedBy", "UpdatedBy"];
+        ["PasswordHash", "SessionGeneration", "CreatedAtUtc", "UpdatedAtUtc", "CreatedBy", "UpdatedBy"];
 
     public sealed record Row(IEntityType Type, object Entity)
     {

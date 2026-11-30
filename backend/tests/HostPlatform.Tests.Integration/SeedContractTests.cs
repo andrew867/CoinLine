@@ -95,8 +95,12 @@ public sealed class SeedContractTests
         await using var test = await Harness.CreateAsync();
         await test.Apply(new());
         var account = await test.Db.CardAccounts.SingleAsync();
-        account.Balance = 12.34m;
         account.CredentialTokenRef = "private-provider-reference";
+        await test.Db.SaveChangesAsync();
+        var privateChange = await SeedContractService.ReportAsync(test.Db);
+        Assert.Contains(privateChange.Drift, row => row.Status == "changed");
+        Assert.DoesNotContain("private-provider-reference",SeedContractJson.Serialize(privateChange));
+        account.Balance = 12.34m;
         test.Db.TerminalEvents.Add(new() { TerminalId = account.TerminalId!.Value, EventType = "private-runtime-event",
             PayloadJson = "{\"credential\":\"private-runtime-value\"}" });
         await test.Db.SaveChangesAsync();
