@@ -10,6 +10,7 @@ public sealed record SeedObservedChange(string? LogicalId, string RowIdSha256, s
 public sealed record SeedObservedMembership(string Entity, int Before, int After);
 public sealed record SeedCredentialEffects(int CreatedAccounts, int ChangedCredentials,
     int InvalidatedSessionGenerations, int DisabledAccounts, bool NoCredentialRotation);
+public sealed record SeedBootstrapFailure(string Stage, bool PersistedAccountChanges);
 public sealed record SeedProducerObservation(string Id, string Outcome, SeedPredicateObservation[] Predicates,
     SeedObservedChange[] Changes)
 {
@@ -22,6 +23,8 @@ public sealed record SeedExecutionReceipt(int SchemaVersion, Guid RunId, string 
     public int GraphIdentityVersion { get; init; } = 1;
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public SeedCredentialEffects? CredentialEffects { get; init; }
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public SeedBootstrapFailure? BootstrapFailure { get; init; }
 }
 
 /// <summary>Observed control flow and normalized row changes, without row values or credentials.</summary>
@@ -38,6 +41,11 @@ public sealed class SeedExecutionEvidence
     private readonly Stack<List<SeedPredicateObservation>> predicates = [];
     private readonly int graphIdentityVersion;
     private SeedCredentialEffects? credentialEffects;
+    private Dictionary<Guid, OperatorAccount>? bootstrapBefore;
+    private List<SeedPredicateObservation>? bootstrapDecisions;
+    private bool bootstrapFailed;
+    private string bootstrapStage = "account-read";
+    private SeedBootstrapFailure? bootstrapFailure;
     public Guid RunId { get; } = Guid.NewGuid();
 
     public SeedExecutionEvidence(int graphIdentityVersion = 1)
@@ -57,14 +65,23 @@ public sealed class SeedExecutionEvidence
 
     public static bool Decide(SeedExecutionEvidence? evidence, string id, bool value) => evidence?.Decision(id, value) ?? value;
 
+    public void BootstrapStage(string stage)
+    {
+        if (stage is not ("account-read" or "credential-validation" or "account-write" or "credential-delivery"))
+            throw new InvalidOperationException("Use a controlled bootstrap stage.");
+        bootstrapStage = stage;
+    }
+
     public async Task RunBootstrapAsync(HostPlatformDbContext db, Func<Task> action, CancellationToken ct)
     {
         // Credential values remain in memory only. The normalized graph omits
         // these fields, so a stable graph fingerprint cannot prove preservation.
         // Bootstrap reads account rows only, independent of operational history size.
         var before = await db.OperatorAccounts.AsNoTracking().ToDictionaryAsync(row => row.Id, ct);
-        var original = SnapshotAccounts(before.Values);
+        bootstrapBefore = before;
+        var original = SnapshotAccounts(db, before.Values);
         var decisions = new List<SeedPredicateObservation>();
+        bootstrapDecisions = decisions;
         predicates.Push(decisions);
         try
         {
@@ -75,7 +92,7 @@ public sealed class SeedExecutionEvidence
             var invalidated = after.Values.Count(row => before.TryGetValue(row.Id, out var previous) && row.SessionGeneration != previous.SessionGeneration);
             var disabled = after.Values.Count(row => before.TryGetValue(row.Id, out var previous) && previous.Enabled && !row.Enabled);
             credentialEffects = new(created, changed, invalidated, disabled, changed == 0);
-            var changes = Changes(original, SnapshotAccounts(after.Values));
+            var changes = Changes(original, SnapshotAccounts(db, after.Values));
             observations.Add(new("OperatorAccountBootstrap",
                 changes.Length != 0 || changed != 0 || invalidated != 0 || disabled != 0 ? "executed-changed" : "executed-unchanged",
                 decisions.ToArray(), changes)
@@ -83,15 +100,34 @@ public sealed class SeedExecutionEvidence
                 Membership = [new(nameof(OperatorAccount), before.Count, after.Count)]
             });
         }
+        catch { bootstrapFailed = true; throw; }
         finally { predicates.Pop(); }
+    }
 
-        Dictionary<string, SnapshotRow> SnapshotAccounts(IEnumerable<OperatorAccount> accounts)
-        {
-            var entityType = db.Model.FindEntityType(typeof(OperatorAccount))!;
-            return SeedContractGraph.Capture(accounts.Select(row => new SeedContractGraph.Row(entityType, row)).ToList(), graphIdentityVersion)
-                .ToDictionary(row => RowKey(row.Row), row => new SnapshotRow(nameof(OperatorAccount), row.Record.LogicalId,
-                    SeedContractGraph.Fingerprint(row.Record)));
-        }
+    public async Task ObserveBootstrapFailureAsync(HostPlatformDbContext clean, Exception error, CancellationToken ct)
+    {
+        if (!bootstrapFailed || bootstrapBefore == null || bootstrapDecisions == null || clean.ChangeTracker.HasChanges())
+            throw new InvalidOperationException("Bootstrap failure evidence needs a clean persisted-state context.");
+        var after = await clean.OperatorAccounts.AsNoTracking().ToDictionaryAsync(row => row.Id, ct);
+        var before = bootstrapBefore;
+        var created = after.Keys.Except(before.Keys).Count();
+        var changed = after.Values.Count(row => !before.TryGetValue(row.Id, out var previous) || row.PasswordHash != previous.PasswordHash);
+        var invalidated = after.Values.Count(row => before.TryGetValue(row.Id, out var previous) && row.SessionGeneration != previous.SessionGeneration);
+        var disabled = after.Values.Count(row => before.TryGetValue(row.Id, out var previous) && previous.Enabled && !row.Enabled);
+        credentialEffects = new(created, changed, invalidated, disabled, changed == 0);
+        var changes = Changes(SnapshotAccounts(clean, before.Values), SnapshotAccounts(clean, after.Values));
+        var stage = error is OperationCanceledException ? "cancelled" : error is DbUpdateException ? "account-write" : bootstrapStage;
+        bootstrapFailure = new(stage, changes.Length != 0 || changed != 0 || invalidated != 0 || disabled != 0);
+        observations.Add(new("OperatorAccountBootstrap", "failed", bootstrapDecisions.ToArray(), changes)
+        { Membership = [new(nameof(OperatorAccount), before.Count, after.Count)] });
+    }
+
+    private Dictionary<string, SnapshotRow> SnapshotAccounts(HostPlatformDbContext db, IEnumerable<OperatorAccount> accounts)
+    {
+        var entityType = db.Model.FindEntityType(typeof(OperatorAccount))!;
+        return SeedContractGraph.Capture(accounts.Select(row => new SeedContractGraph.Row(entityType, row)).ToList(), graphIdentityVersion)
+            .ToDictionary(row => RowKey(row.Row), row => new SnapshotRow(nameof(OperatorAccount), row.Record.LogicalId,
+                SeedContractGraph.Fingerprint(row.Record)));
     }
 
     public async Task RunAsync(HostPlatformDbContext db, string producer, Func<Task> action, CancellationToken ct)
@@ -153,12 +189,14 @@ public sealed class SeedExecutionEvidence
     {
         var identity = SeedArtifactIdentity.Read();
         var startup = entryPoint == "api-startup";
+        var failed = entryPoint == "api-startup-failed";
         // Producer scopes are implemented before the full branch/entrypoint coverage gate.
         // Never convert an aggregate observation into a claim of complete branch coverage.
-        return new(startup ? 3 : 2, RunId, entryPoint, identity.SourceCommit, identity.SourceInventorySha256,
+        return new(failed ? 4 : startup ? 3 : 2, RunId, entryPoint, identity.SourceCommit, identity.SourceInventorySha256,
             "partial-producer-observations", SeedContractService.Producers.Select(row => row.Id)
                 .Except(observations.Select(row => row.Id)).Order(StringComparer.Ordinal).ToArray(), observations.ToArray())
-            { GraphIdentityVersion = graphIdentityVersion, CredentialEffects = startup ? credentialEffects : null };
+            { GraphIdentityVersion = graphIdentityVersion, CredentialEffects = startup || failed ? credentialEffects : null,
+                BootstrapFailure = failed ? bootstrapFailure : null };
     }
 
     public static void Validate(SeedExecutionReceipt receipt)
@@ -169,9 +207,11 @@ public sealed class SeedExecutionEvidence
             .Select(type => type.Name).ToHashSet();
         var console = receipt?.SchemaVersion == 2 && receipt.EntryPoint is "console-apply" or "console-repeat" or "console-import";
         var startup = receipt?.SchemaVersion == 3 && receipt.EntryPoint == "api-startup";
+        var failed = receipt?.SchemaVersion == 4 && receipt.EntryPoint == "api-startup-failed";
         var effects = receipt?.CredentialEffects;
-        if (receipt == null || (!console && !startup) || receipt.RunId == Guid.Empty || receipt.GraphIdentityVersion is not (1 or 2) ||
-            console && effects != null || startup && (effects == null || effects.CreatedAccounts < 0 || effects.ChangedCredentials < effects.CreatedAccounts ||
+        if (receipt == null || (!console && !startup && !failed) || receipt.RunId == Guid.Empty || receipt.GraphIdentityVersion is not (1 or 2) ||
+            (!failed && receipt.BootstrapFailure != null || failed && !ValidBootstrapFailure(receipt)) ||
+            console && effects != null || (startup || failed) && (effects == null || effects.CreatedAccounts < 0 || effects.ChangedCredentials < effects.CreatedAccounts ||
                 effects.InvalidatedSessionGenerations < 0 || effects.DisabledAccounts < 0 || effects.NoCredentialRotation != (effects.ChangedCredentials == 0) ||
                 receipt.Observations?.Any(row => row != null && row.Id == "OperatorAccountBootstrap") != true ||
                 receipt.UnobservedProducers?.Contains("OperatorAccountBootstrap") != false) ||
@@ -180,7 +220,7 @@ public sealed class SeedExecutionEvidence
             receipt.SourceCommit != null && !Hash(receipt.SourceCommit, 40) ||
             receipt.UnobservedProducers.Any(id => !producers.Contains(id)) ||
             receipt.Observations.Any(row => row == null || !producers.Contains(row.Id) || row.Predicates == null || row.Changes == null || row.Membership == null ||
-                row.Outcome is not ("executed-unchanged" or "executed-changed") ||
+                (row.Outcome is not ("executed-unchanged" or "executed-changed") && !(failed && row.Id == "OperatorAccountBootstrap" && row.Outcome == "failed")) ||
                 row.Predicates.Any(predicate => predicate == null || !PredicateIds.Contains(predicate.Id)) ||
                 row.Membership.Any(member => member == null || !entities.Contains(member.Entity) || member.Before < 0 || member.After < 0) ||
                 row.Changes.Any(change => change == null || !entities.Contains(change.Entity) || !Hash(change.RowIdSha256) ||
@@ -199,5 +239,19 @@ public sealed class SeedExecutionEvidence
             Category = Category, Action = "observed", Resource = SeedContractService.ContractId,
             CorrelationId = receipt.RunId.ToString("D"), DetailJson = SeedContractJson.Serialize(receipt)
         });
+    }
+
+    private static bool ValidBootstrapFailure(SeedExecutionReceipt receipt)
+    {
+        var failure = receipt.BootstrapFailure;
+        var effects = receipt.CredentialEffects;
+        if (failure == null || effects == null ||
+            failure.Stage is not ("account-read" or "credential-validation" or "account-write" or "credential-delivery" or "cancelled") ||
+            receipt.Observations == null || receipt.Observations.Length != 1 || receipt.Observations[0] == null)
+            return false;
+        var observation = receipt.Observations[0];
+        return observation.Id == "OperatorAccountBootstrap" && observation.Outcome == "failed" && observation.Changes != null &&
+            failure.PersistedAccountChanges == (observation.Changes.Length != 0 || effects.ChangedCredentials != 0 ||
+                effects.InvalidatedSessionGenerations != 0 || effects.DisabledAccounts != 0);
     }
 }

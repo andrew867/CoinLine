@@ -16,6 +16,7 @@ public sealed class SeedExecutionEvidenceTests
         SeedExecutionEvidence.Validate(console);
         var original = SeedContractJson.Serialize(console);
         Assert.DoesNotContain("credentialEffects", original);
+        Assert.DoesNotContain("bootstrapFailure", original);
         Assert.Equal(original, SeedContractJson.Serialize(JsonSerializer.Deserialize<SeedExecutionReceipt>(original, SeedContractJson.Options)!));
         var startup = console with
         {

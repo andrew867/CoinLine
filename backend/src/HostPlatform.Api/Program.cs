@@ -250,9 +250,31 @@ using (var scope = app.Services.CreateScope())
     await NccMaintenanceCapturePrivacy.ScrubStoredAsync(db);
     var installedSeed = await SeedContractService.FindAsync(db, default);
     var bootstrapEvidence = new SeedExecutionEvidence(installedSeed?.State.GraphIdentityVersion ?? 1);
-    await bootstrapEvidence.RunBootstrapAsync(db,
-        () => OperatorAccountBootstrap.EnsureAsync(db, app.Configuration, app.Environment,
-            platformOpts.Value.Seed.EnableDemoData, evidence: bootstrapEvidence), default);
+    try
+    {
+        await bootstrapEvidence.RunBootstrapAsync(db,
+            () => OperatorAccountBootstrap.EnsureAsync(db, app.Configuration, app.Environment,
+                platformOpts.Value.Seed.EnableDemoData, evidence: bootstrapEvidence), default);
+    }
+    catch (Exception bootstrapError)
+    {
+        try
+        {
+            // A failed save may leave pending account mutations in the original context.
+            // Record the actual committed state through an independent context only.
+            await using var failureScope = app.Services.CreateAsyncScope();
+            var clean = failureScope.ServiceProvider.GetRequiredService<HostPlatformDbContext>();
+            using var evidenceTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            await bootstrapEvidence.ObserveBootstrapFailureAsync(clean, bootstrapError, evidenceTimeout.Token);
+            SeedExecutionEvidence.Persist(clean, bootstrapEvidence.Receipt("api-startup-failed"));
+            await clean.SaveChangesAsync(evidenceTimeout.Token);
+        }
+        catch
+        {
+            app.Logger.LogError("Bootstrap failed; sanitized persisted-state evidence could not be recorded.");
+        }
+        throw;
+    }
     SeedExecutionEvidence.Persist(db, bootstrapEvidence.Receipt("api-startup"));
     await db.SaveChangesAsync();
     await SeedData.EnsureSeedAsync(db, platformOpts.Value.Seed.EnableDemoData);
