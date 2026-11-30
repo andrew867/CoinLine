@@ -1,0 +1,76 @@
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+
+namespace HostPlatform.Infrastructure.Persistence;
+
+public sealed record SeedBankContract(string Release, string Commit, string NamespaceSha256)
+{
+    public static SeedBankContract Alpha1 { get; } = new("v0.1.0-alpha.1",
+        "4fb8fc3f78c2ae60e5cd8ffec0a097ee1feed910",
+        "c0ffa5777929f4d716219a6040bbe4e2035f05f11b92d66c291c53be8893858a");
+}
+
+public sealed class SeedContractManifest
+{
+    public int SchemaVersion { get; set; } = 1;
+    public string ContractId { get; set; } = "coinline-backend-v1";
+    public bool EnableDemoData { get; set; } = true;
+    public string InteractiveUsername { get; set; } = "demo-admin";
+    public SeedBankContract Bank { get; set; } = SeedBankContract.Alpha1;
+    public List<SeedEntityRecord> Records { get; set; } = [];
+    public string? RecordsSha256 { get; set; }
+    public string? DemoBundleDirectory { get; set; }
+
+    public void Validate()
+    {
+        if (SchemaVersion != 1 || ContractId != "coinline-backend-v1" || Bank != SeedBankContract.Alpha1)
+            throw new InvalidOperationException("Unsupported seed or bank contract version.");
+        if (InteractiveUsername.Length is < 2 or > 64 || InteractiveUsername != InteractiveUsername.Trim() ||
+            InteractiveUsername.Any(ch => !char.IsAsciiLetterOrDigit(ch) && ch is not '-' and not '_') ||
+            InteractiveUsername == "operator")
+            throw new InvalidOperationException("Choose a declared interactive seed username.");
+        if (Records.Count > 0 && RecordsSha256 != SeedContractJson.Hash(Records))
+            throw new InvalidOperationException("Seed record manifest digest mismatch.");
+        if (Records.Select(r => r.LogicalId).Distinct().Count() != Records.Count)
+            throw new InvalidOperationException("Duplicate seed logical identity.");
+    }
+}
+
+public sealed class SeedEntityRecord
+{
+    public string Entity { get; set; } = "";
+    public string LogicalId { get; set; } = "";
+    public SortedDictionary<string, JsonElement> Values { get; set; } = new(StringComparer.Ordinal);
+    public SortedDictionary<string, string> References { get; set; } = new(StringComparer.Ordinal);
+    public SortedDictionary<string, SeedBinary> Binaries { get; set; } = new(StringComparer.Ordinal);
+}
+
+public sealed record SeedBinary(string File, int Length, string Sha256);
+public sealed record SeedOwnedRow(string Entity, string LogicalId, string RuntimeId, string Fingerprint);
+public sealed class SeedOwnership
+{
+    public int SchemaVersion { get; set; } = 1;
+    public string ContractId { get; set; } = "";
+    public bool EnableDemoData { get; set; }
+    public string InteractiveUsername { get; set; } = "";
+    public SeedBankContract Bank { get; set; } = SeedBankContract.Alpha1;
+    public Guid? LastCredentialResetId { get; set; }
+    public List<Guid> CredentialResetIds { get; set; } = [];
+    public List<SeedOwnedRow> Rows { get; set; } = [];
+}
+
+public sealed record SeedProducer(string Id, string Condition);
+public sealed record SeedDrift(string LogicalId, string Status);
+public sealed record SeedMapping(string LogicalId, string Entity, string RuntimeId);
+public sealed record SeedPayloadReport(string LogicalId, int Length, string Sha256);
+public sealed record SeedContractReport(int SchemaVersion, string ContractId, SeedBankContract Bank,
+    string PaymentQualification, SeedProducer[] Producers, SeedMapping[] Mappings,
+    SeedPayloadReport[] Payloads, SeedDrift[] Drift, SortedDictionary<string, int> UnownedRows);
+
+public static class SeedContractJson
+{
+    public static JsonSerializerOptions Options { get; } = new(JsonSerializerDefaults.Web) { WriteIndented = true };
+    public static string Serialize<T>(T value) => JsonSerializer.Serialize(value, Options);
+    public static string Hash<T>(T value) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(Serialize(value)))).ToLowerInvariant();
+}
