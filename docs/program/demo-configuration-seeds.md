@@ -1,6 +1,6 @@
 # Demo configuration starter data
 
-CoinLine can load a locally supplied demo configuration bundle when initializing a lab installation. The data is provided independently of the application repository; the importer and synthetic tests are shipped with CoinLine, not the original binary bundle.
+CoinLine can load a locally supplied demo configuration bundle when initializing a lab installation. The source distribution also includes a [digest-pinned complete bundle](bundled-demo-data.md) with a Docker-contained import path. The [complete starter recipe](complete-starter-recipe.md) adds separate profile-specific card references and lab drafts without automatically activating them. The external-directory path below remains available for operators supplying a reviewed bundle.
 
 Set `Platform__Seed__EnableDemoData=true` and `Platform__Seed__DemoConfigurationBundlePath` to the expanded bundle directory containing `manifest.json`. For Docker, set `COINLINE_DEMO_BUNDLE` to the local expanded directory and use the ordinary Compose configuration with the optional `docker/docker-compose.demo-seeds.yml` overlay. The data directory is mounted read-only; the importer writes verified table records to PostgreSQL. Leave the overlay off for installations that should not include demonstration data.
 

@@ -33,7 +33,7 @@ services:
       postgres:
         condition: service_healthy
     volumes:
-      - ../fixtures/seeds/coinline-v1:/seed-input:ro
+      - ${COINLINE_SEED_INPUT:-../fixtures/seeds/coinline-v1}:/seed-input:ro
       - state:/var/coinline/payloads
   api:
     image: coinline-seed-contract-acceptance

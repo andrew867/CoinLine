@@ -15,7 +15,10 @@ public sealed record SeedProducerObservation(string Id, string Outcome, SeedPred
 }
 public sealed record SeedExecutionReceipt(int SchemaVersion, Guid RunId, string EntryPoint, string? SourceCommit,
     string SourceInventorySha256, string CoverageStatus, string[] UnobservedProducers,
-    SeedProducerObservation[] Observations);
+    SeedProducerObservation[] Observations)
+{
+    public int GraphIdentityVersion { get; init; } = 1;
+}
 
 /// <summary>Observed control flow and normalized row changes, without row values or credentials.</summary>
 public sealed class SeedExecutionEvidence
@@ -28,7 +31,14 @@ public sealed class SeedExecutionEvidence
         "active-seed-session-absent", "registry-nonempty"];
     private readonly List<SeedProducerObservation> observations = [];
     private readonly Stack<List<SeedPredicateObservation>> predicates = [];
+    private readonly int graphIdentityVersion;
     public Guid RunId { get; } = Guid.NewGuid();
+
+    public SeedExecutionEvidence(int graphIdentityVersion = 1)
+    {
+        if (graphIdentityVersion is not (1 or 2)) throw new InvalidOperationException("Unsupported seed graph identity version.");
+        this.graphIdentityVersion = graphIdentityVersion;
+    }
 
     public bool Decision(string id, bool value)
     {
@@ -65,7 +75,7 @@ public sealed class SeedExecutionEvidence
     private sealed record SnapshotRow(string Entity, string? LogicalId, string Hash);
     private static string RowKey(SeedContractGraph.Row row) => SeedContractJson.Hash(new { Entity = row.Name, row.RuntimeId });
 
-    private static async Task<Dictionary<string, SnapshotRow>> SnapshotAsync(HostPlatformDbContext db, CancellationToken ct)
+    private async Task<Dictionary<string, SnapshotRow>> SnapshotAsync(HostPlatformDbContext db, CancellationToken ct)
     {
         var rows = (await SeedContractGraph.ReadAllAsync(db, ct)).Where(row => !SeedContractGraph.IsOwnership(row)).ToList();
         var installed = await SeedContractService.FindAsync(db, ct);
@@ -74,7 +84,7 @@ public sealed class SeedExecutionEvidence
         var logical = new Dictionary<string, (string Id, string Hash)>();
         try
         {
-            foreach (var (row, record) in SeedContractGraph.Capture(selected))
+            foreach (var (row, record) in SeedContractGraph.Capture(selected, installed?.State.GraphIdentityVersion ?? graphIdentityVersion))
                 logical.Add(RowKey(row), (record.LogicalId, SeedContractGraph.Fingerprint(record)));
         }
         catch (InvalidOperationException)
@@ -108,7 +118,8 @@ public sealed class SeedExecutionEvidence
         // Never convert an aggregate observation into a claim of complete branch coverage.
         return new(2, RunId, entryPoint, commit.Success ? commit.Groups[1].Value.ToLowerInvariant() : null, digest,
             "partial-producer-observations", SeedContractService.Producers.Select(row => row.Id)
-                .Except(observations.Select(row => row.Id)).Order(StringComparer.Ordinal).ToArray(), observations.ToArray());
+                .Except(observations.Select(row => row.Id)).Order(StringComparer.Ordinal).ToArray(), observations.ToArray())
+            { GraphIdentityVersion = graphIdentityVersion };
     }
 
     public static void Validate(SeedExecutionReceipt receipt)
@@ -117,7 +128,7 @@ public sealed class SeedExecutionEvidence
         var producers = SeedContractService.Producers.Select(row => row.Id).Append("InteractiveProvisioner").Append("GraphImport").ToHashSet();
         var entities = typeof(Customer).Assembly.GetTypes().Where(type => type.IsClass && type.Namespace == "HostPlatform.Domain")
             .Select(type => type.Name).ToHashSet();
-        if (receipt == null || receipt.SchemaVersion != 2 || receipt.RunId == Guid.Empty ||
+        if (receipt == null || receipt.SchemaVersion != 2 || receipt.RunId == Guid.Empty || receipt.GraphIdentityVersion is not (1 or 2) ||
             receipt.EntryPoint is not ("console-apply" or "console-repeat" or "console-import") ||
             receipt.CoverageStatus != "partial-producer-observations" ||
             !Hash(receipt.SourceInventorySha256) || receipt.UnobservedProducers == null || receipt.Observations == null ||

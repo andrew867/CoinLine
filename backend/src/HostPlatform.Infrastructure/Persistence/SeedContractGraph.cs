@@ -63,8 +63,9 @@ public static class SeedContractGraph
     public static bool IsOwnership(Row row) => row.Entity is AuditEvent { Resource: "coinline-backend-v1" } audit &&
         audit.Category is "seed-contract" or SeedExecutionEvidence.Category;
 
-    public static List<(Row Row, SeedEntityRecord Record)> Capture(List<Row> source)
+    public static List<(Row Row, SeedEntityRecord Record)> Capture(List<Row> source, int identityVersion = 1)
     {
+        if (identityVersion is not (1 or 2)) throw new InvalidOperationException("Unsupported seed graph identity version.");
         var rows = source.Where(row => !IsOwnership(row)).ToArray();
         if (rows.Any(row => !IdentityFields.ContainsKey(row.Name)))
             throw new InvalidOperationException("A nonempty entity is outside the reviewed startup seed graph.");
@@ -88,7 +89,8 @@ public static class SeedContractGraph
                 if (owners.Length == 0) parts.Add(payload.Sha256Hex);
                 else parts.AddRange(owners.Select(Logical).Order(StringComparer.Ordinal));
             }
-            else foreach (var name in IdentityFields[row.Name])
+            else foreach (var name in identityVersion == 2 && row.Entity is RateRule
+                ? new[] { "RatePlanVersionId", "Priority", "MatchKind", "Pattern" } : IdentityFields[row.Name])
             {
                 var fk = row.Type.GetForeignKeys().SingleOrDefault(key => key.Properties.Any(p => p.Name == name));
                 var principal = fk == null ? null : Principal(row, fk);
