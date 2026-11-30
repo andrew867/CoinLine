@@ -366,6 +366,35 @@ public class NccOperationalTests(NccListenFixture fx) : IClassFixture<NccListenF
     }
 
     [Fact]
+    public async Task Time_sync_uses_the_configured_utc_clock_and_retries_the_original_offer()
+    {
+        await using var link = await OpenAsync();
+        fx.Factory.Clock.Advance(TimeSpan.FromDays(2));
+        try
+        {
+            var minimum = fx.Factory.Clock.GetUtcNow().UtcDateTime.AddSeconds(-1);
+            await link.Stream.WriteAsync(Message(KnownId, [DlogTimeSyncWire.Request]));
+            AssertAck(await ReadFrameAsync(link.Stream, TimeSpan.FromSeconds(5)));
+            var reply = Decode(await ReadFrameAsync(link.Stream, TimeSpan.FromSeconds(5)));
+            var offered = DlogTimeSyncWire.DecodeResponse(reply.Data);
+            Assert.NotNull(offered);
+            Assert.InRange(offered.Value, minimum, fx.Factory.Clock.GetUtcNow().UtcDateTime);
+
+            // A fresh clock reading must not change a repeat of a retained offer.
+            fx.Factory.Clock.Advance(TimeSpan.FromDays(3));
+            await link.Stream.WriteAsync(Control(NccControl.Nack));
+            var retry = Decode(await ReadFrameAsync(link.Stream, TimeSpan.FromSeconds(5)));
+            Assert.Equal(NccControl.ReTrans, retry.Control);
+            Assert.Equal(reply.Data, retry.Data);
+            await link.Stream.WriteAsync(Control(NccControl.Clr | 2));
+        }
+        finally
+        {
+            fx.Factory.Clock.Advance(TimeSpan.Zero);
+        }
+    }
+
+    [Fact]
     public async Task Header_only_retransmission_is_reacked_only_for_the_last_bound_message()
     {
         await using var link = await OpenAsync();
