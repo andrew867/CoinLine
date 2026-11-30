@@ -45,6 +45,15 @@ public sealed class SeedContractTests
         Assert.Equal(firstRaw.Select(Convert.ToHexString), secondRaw.Select(Convert.ToHexString));
         Assert.Equal(await first.Db.CardAccounts.Select(row => row.Balance).ToArrayAsync(),
             await second.Db.CardAccounts.Select(row => row.Balance).ToArrayAsync());
+        await second.Apply(imported, export);
+        var changed = imported.Records.Single(row => row.Entity == nameof(Customer));
+        changed.Values["Name"] = JsonSerializer.SerializeToElement("Different input");
+        imported.RecordsSha256 = SeedContractJson.Hash(imported.Records);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => second.Apply(imported, export));
+        var descriptor = imported.Records.SelectMany(row => row.Binaries.Values).First(row => row.Length > 0);
+        var binaryPath = Path.Combine(export, descriptor.File);
+        var bytes = File.ReadAllBytes(binaryPath); bytes[0] ^= 1; File.WriteAllBytes(binaryPath, bytes);
+        Assert.Throws<InvalidOperationException>(() => SeedContractFiles.ReadManifest(export));
     }
 
     [PostgresIntegrationFact]

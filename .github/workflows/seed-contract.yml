@@ -33,6 +33,9 @@ jobs:
           docker compose -f docker/compose.seed-contract.yml run --rm seed --seed-command reset-login --seed-directory /seed-input --seed-receipts /var/coinline/payloads/seed/receipts --seed-reset-id 25e15844-f161-4ecb-94ad-822af38743ca
           docker compose -f docker/compose.seed-contract.yml run --rm seed --seed-command reset-login --seed-directory /seed-input --seed-receipts /var/coinline/payloads/seed/receipts --seed-reset-id 25e15844-f161-4ecb-94ad-822af38743ca
           docker compose -f docker/compose.seed-contract.yml run --rm verifier --verify-reset
+      - name: Seed startup diagnostics
+        if: failure()
+        run: docker compose -f docker/compose.seed-contract.yml --profile restore logs --no-color seed api restore-seed restore-api
       - name: Stop only the isolated acceptance project
         if: always()
         run: docker compose -f docker/compose.seed-contract.yml --profile verify --profile restore down

@@ -42,6 +42,19 @@ public static class SeedContractService
             var state = installed.Value.State;
             if (manifest.InteractiveUsername != state.InteractiveUsername || manifest.EnableDemoData != state.EnableDemoData)
                 throw new InvalidOperationException("Installed seed options differ; no data was overwritten.");
+            if (manifest.Records.Count > 0)
+            {
+                var expected = manifest.Records.Select(record =>
+                {
+                    var copy = JsonSerializer.Deserialize<SeedEntityRecord>(SeedContractJson.Serialize(record), SeedContractJson.Options)!;
+                    foreach (var (name, binary) in copy.Binaries)
+                        copy.Values[name] = JsonSerializer.SerializeToElement(SeedContractFiles.ReadBinary(packageRoot, binary));
+                    return (record.LogicalId, Fingerprint: SeedContractGraph.Fingerprint(copy));
+                }).ToDictionary(row => row.LogicalId);
+                if (expected.Count != state.Rows.Count || state.Rows.Any(row =>
+                    !expected.TryGetValue(row.LogicalId, out var source) || source.Fingerprint != row.Fingerprint))
+                    throw new InvalidOperationException("Applied package differs from the installed seed graph.");
+            }
             // Report any drift before existing repair code could touch it.
             var before = await ReportAsync(db, ct);
             if (before.Drift.Length != 0) throw new InvalidOperationException("Owned seed data has drift; inspect the seed report before applying again.");
