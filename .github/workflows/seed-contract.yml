@@ -1,7 +1,7 @@
 name: Seed contract
 on:
   pull_request:
-    paths: ["backend/**", "fixtures/seeds/**", "docker/**", "scripts/verify-seed-contract.py", ".github/workflows/seed-contract.yml"]
+    paths: ["backend/**", "fixtures/seeds/**", "docker/**", "scripts/verify-seed-contract.py", "scripts/verify-bootstrap-failure-results.py", ".github/workflows/seed-contract.yml"]
   workflow_dispatch:
 permissions:
   contents: read
@@ -26,9 +26,15 @@ jobs:
       - name: Verify seed ownership and binary export against real PostgreSQL
         env:
           COINLINE_POSTGRES_AUTH_TEST_CONNECTION: Host=127.0.0.1;Port=${{ job.services.postgres.ports[5432] }};Database=seedtest;Username=seedtest;Password=synthetic-seed-postgres-only
-        run: dotnet test backend/tests/HostPlatform.Tests.Integration/HostPlatform.Tests.Integration.csproj -c Release --filter "FullyQualifiedName~SeedContractTests|FullyQualifiedName~SeedExecutionEvidenceTests|FullyQualifiedName~PostgresStartupObservationTests|FullyQualifiedName~PostgresBootstrapFailureTests" --logger "console;verbosity=normal" --logger "trx;LogFileName=seed-contract.trx" --results-directory artifacts/seed-contract-tests
-      - name: Require explicit passed bootstrap failure cases
+        run: dotnet test backend/tests/HostPlatform.Tests.Integration/HostPlatform.Tests.Integration.csproj -c Release --filter "FullyQualifiedName~SeedContractTests|FullyQualifiedName~SeedExecutionEvidenceTests|FullyQualifiedName~PostgresStartupObservationTests|FullyQualifiedName~PostgresBootstrapFailureTests|FullyQualifiedName~PostgresCredentialLifecycleTests" --logger "console;verbosity=normal" --logger "trx;LogFileName=seed-contract.trx" --results-directory artifacts/seed-contract-tests
+      - name: Require explicit passed bootstrap, failure and credential lifecycle cases
         run: python scripts/verify-bootstrap-failure-results.py artifacts/seed-contract-tests/seed-contract.trx
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: seed-contract-test-results
+          path: artifacts/seed-contract-tests/*.trx
+          if-no-files-found: error
   detached-compose:
     runs-on: ubuntu-latest
     timeout-minutes: 20
