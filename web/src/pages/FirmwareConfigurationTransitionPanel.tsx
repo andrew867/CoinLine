@@ -22,6 +22,7 @@ export function FirmwareConfigurationTransitionPanel({ phones }: { phones: Phone
   const [targetSetId, setTargetSetId] = useState('')
   const [codeScheduleId, setCodeScheduleId] = useState('')
   const [software, setSoftware] = useState('')
+  const [controllerRom, setControllerRom] = useState('')
   const [automatic, setAutomatic] = useState(false)
   const [preview, setPreview] = useState<Preview | null>(null)
   const [busy, setBusy] = useState(false)
@@ -43,7 +44,8 @@ export function FirmwareConfigurationTransitionPanel({ phones }: { phones: Phone
     setBusy(true); setError('')
     try {
       const response = await apiPostRaw(`${path}${stage ? '' : '/preview'}`, { terminalId: phoneId, targetSetId, codeScheduleId,
-        expectedControllerSoftware: software.trim(), autoActivateOnContact: automatic, reviewToken: stage ? preview?.reviewToken : undefined })
+        expectedControllerSoftware: software.trim(), expectedControllerRom: controllerRom.trim() || undefined,
+        autoActivateOnContact: automatic, reviewToken: stage ? preview?.reviewToken : undefined })
       const result = await response.json().catch(() => null)
       if (!response.ok || !result) throw new Error(result?.error ?? `Request failed (HTTP ${response.status}).`)
       if (stage) { setPreview(null); await refresh(phoneId) }
@@ -66,7 +68,7 @@ export function FirmwareConfigurationTransitionPanel({ phones }: { phones: Phone
   }
 
   function selectPhone(id: string) {
-    setPhoneId(id); setOptions(null); setPlans([]); setPreview(null); setTargetSetId(''); setCodeScheduleId(''); setSoftware(''); setAutomatic(false)
+    setPhoneId(id); setOptions(null); setPlans([]); setPreview(null); setTargetSetId(''); setCodeScheduleId(''); setSoftware(''); setControllerRom(''); setAutomatic(false)
     if (id) void refresh(id)
   }
 
@@ -88,6 +90,8 @@ export function FirmwareConfigurationTransitionPanel({ phones }: { phones: Phone
           <label>Existing enabled code schedule<select value={codeScheduleId} disabled={busy} onChange={event => { setCodeScheduleId(event.target.value); setPreview(null) }}>
             <option value="">Choose schedule</option>{options.schedules.map(schedule => <option value={schedule.id} key={schedule.id}>{schedule.rom} / application {schedule.application} ({schedule.completedAtUtc ? 'acknowledged' : 'pending'}, {new Date(schedule.availableAtUtc).toLocaleString()})</option>)}
           </select></label>
+          <label>Expected controller part number (MT60, optional)<input maxLength={7} value={controllerRom} disabled={busy} onChange={event => { setControllerRom(event.target.value); setPreview(null) }} /></label>
+          <small>Enter the reviewed part number expected in the target report when it differs from the download revision. Leave blank to use the code schedule's ROM revision.</small>
           <label>Expected controller software label (MT60)<input maxLength={4} value={software} disabled={busy} onChange={event => { setSoftware(event.target.value); setPreview(null) }} /></label>
           <small>This is the controller software label actually expected after upgrade, not an assumed copy of the code schedule's application revision.</small>
           <label><input type="checkbox" checked={automatic} disabled={busy} onChange={event => { setAutomatic(event.target.checked); setPreview(null) }} /> Automatically activate on the first verified target-version contact</label>

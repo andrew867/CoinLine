@@ -1,11 +1,24 @@
 name: Incoming code qualification
 on:
   pull_request:
-    paths: ["backend/**", "scripts/verify-dla-handler-results.py", ".github/workflows/incoming-code-qualification.yml"]
+    paths: ["backend/**", "web/**", "scripts/verify-dla-handler-results.py", ".github/workflows/incoming-code-qualification.yml"]
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
+  target-report-console:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Verify reviewed target-report selection and preview invalidation
+        working-directory: web
+        run: npm ci && npm run test -- --run src/pages/FirmwareConfigurationTransitionPanel.test.tsx
   registered-job-postgres-tcp:
     runs-on: ubuntu-latest
     timeout-minutes: 20

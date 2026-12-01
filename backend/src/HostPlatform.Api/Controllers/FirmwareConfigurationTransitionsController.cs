@@ -25,7 +25,8 @@ public sealed class FirmwareConfigurationTransitionsController(HostPlatformDbCon
     OperatorTokenSigningKey signingKey, TimeProvider clock) : ControllerBase
 {
     public sealed record FirmwareConfigurationTransitionRequest(Guid TerminalId, Guid TargetSetId, Guid CodeScheduleId,
-        string? ExpectedControllerSoftware, string? ReviewToken = null, bool AutoActivateOnContact = false);
+        string? ExpectedControllerSoftware, string? ReviewToken = null, bool AutoActivateOnContact = false,
+        string? ExpectedControllerRom = null);
     public sealed record FirmwareConfigurationTransitionConfirmation(bool Confirm, int Revision);
 
     [HttpGet("options")]
@@ -126,7 +127,11 @@ public sealed class FirmwareConfigurationTransitionsController(HostPlatformDbCon
             var plan = await Prepare(request, ct);
             if (Stamp(plan) != request.ReviewToken) return Conflict(new { error = "The reviewed configuration or live source report changed. Preview again." });
             db.FirmwareConfigurationTransitions.Add(plan);
-            ApiAudit.Write(db, HttpContext, "firmware.configuration", "stage_transition", plan.Id.ToString(), new { plan.SourceTableSetId, plan.TargetTableSetId, plan.CodeScheduleId, plan.SourceObservationId, plan.AutoActivateOnContact }, plan.TerminalId);
+            ApiAudit.Write(db, HttpContext, "firmware.configuration", "stage_transition", plan.Id.ToString(),
+                new { plan.SourceTableSetId, plan.TargetTableSetId, plan.CodeScheduleId, plan.SourceObservationId,
+                    plan.TargetFirmwareVersionId, expectedControllerRom = plan.TargetControllerRom,
+                    expectedControllerSoftware = plan.TargetControllerSoftware,
+                    codeRecordSha256 = plan.CodeRecordSha256Hex, plan.AutoActivateOnContact }, plan.TerminalId);
             await db.SaveChangesAsync(ct); await transaction.CommitAsync(ct);
             return Created($"/api/firmware/configuration-transitions?terminalId={plan.TerminalId}", View(plan, "Awaiting acknowledged code schedule and a fresh target version report."));
         }
@@ -184,7 +189,8 @@ public sealed class FirmwareConfigurationTransitionsController(HostPlatformDbCon
     }
 
     private Task<FirmwareConfigurationTransition> Prepare(FirmwareConfigurationTransitionRequest request, CancellationToken ct) =>
-        FirmwareConfigurationTransitionService.Prepare(db, request.TerminalId, request.TargetSetId, request.CodeScheduleId, request.ExpectedControllerSoftware, ct, request.AutoActivateOnContact);
+        FirmwareConfigurationTransitionService.Prepare(db, request.TerminalId, request.TargetSetId, request.CodeScheduleId,
+            request.ExpectedControllerSoftware, ct, request.AutoActivateOnContact, request.ExpectedControllerRom);
 
     private string Stamp(FirmwareConfigurationTransition plan) => Convert.ToHexString(HMACSHA256.HashData(Encoding.UTF8.GetBytes(signingKey.Value),
         JsonSerializer.SerializeToUtf8Bytes(new { domain = "firmware-configuration-transition-v1", plan.TerminalId, plan.CodeScheduleId, plan.CodeRecordVersionId,
