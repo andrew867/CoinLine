@@ -38,10 +38,10 @@ jobs:
           dotnet-version: "9.0.x"
       - name: Verify code protocol and authorized session outcomes
         run: dotnet test backend/tests/HostPlatform.Tests.Unit/HostPlatform.Tests.Unit.csproj -c Release --filter "FullyQualifiedName~DlaAuthorizedCodeServerSessionTests|FullyQualifiedName~DlaCodeServerProtocolTests" --logger "console;verbosity=normal"
-      - name: Verify registered jobs through real PostgreSQL and TCP
+      - name: Verify registered jobs and selected Craft downloads through real PostgreSQL and TCP
         env:
           COINLINE_POSTGRES_AUTH_TEST_CONNECTION: Host=127.0.0.1;Port=${{ job.services.postgres.ports[5432] }};Database=dlatest;Username=dlatest;Password=synthetic-dla-postgres-only
-        run: dotnet test backend/tests/HostPlatform.Tests.Integration/HostPlatform.Tests.Integration.csproj -c Release --filter "FullyQualifiedName~PostgresFirmwareConfigurationTransitionTests" --logger "console;verbosity=normal" --logger "trx;LogFileName=dla-handler.trx" --results-directory artifacts/incoming-code-tests
+        run: dotnet test backend/tests/HostPlatform.Tests.Integration/HostPlatform.Tests.Integration.csproj -c Release --filter "FullyQualifiedName~PostgresFirmwareConfigurationTransitionTests|FullyQualifiedName~PostgresDownloadPreparationTests" --logger "console;verbosity=normal" --logger "trx;LogFileName=dla-handler.trx" --results-directory artifacts/incoming-code-tests
       - name: Require explicit executed cutpoint and unchanged-path controls
         run: python scripts/verify-dla-handler-results.py artifacts/incoming-code-tests/dla-handler.trx
       - uses: actions/upload-artifact@v4
