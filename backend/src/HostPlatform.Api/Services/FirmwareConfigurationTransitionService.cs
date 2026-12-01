@@ -122,7 +122,8 @@ internal static class FirmwareConfigurationTransitionService
     }
 
     public static async Task<FirmwareConfigurationTransition> Prepare(HostPlatformDbContext db, Guid terminalId, Guid targetSetId,
-        Guid codeScheduleId, string? software, CancellationToken ct, bool autoActivateOnContact = false)
+        Guid codeScheduleId, string? software, CancellationToken ct, bool autoActivateOnContact = false,
+        string? expectedControllerRom = null)
     {
         software = software?.Trim();
         if (!Label(software, 4)) throw new InvalidOperationException("Enter the expected controller software label, up to four printable ASCII characters.");
@@ -132,10 +133,15 @@ internal static class FirmwareConfigurationTransitionService
             throw new InvalidOperationException("The reported controller version differs from the activated configuration. Reconcile the earlier transition before staging another one.");
         var config = await ReadConfiguration(db, terminalId, targetSetId, ct);
         var code = await ReadSchedule(db, terminalId, codeScheduleId, ct);
+        // The download revision remains bound by the exact MT94 bytes. A separately
+        // reviewed target report can differ from that on-wire revision.
+        var targetRom = expectedControllerRom == null ? code.Rom : expectedControllerRom.Trim();
+        if (!Label(targetRom, 7))
+            throw new InvalidOperationException("Enter the expected controller ROM label, up to seven printable ASCII characters.");
         await EnsureIdle(db, terminalId, codeScheduleId, ct);
         var observed = await LatestObservation(db, terminalId, ct) ?? throw new InvalidOperationException("Wait for a live source controller version report before staging.");
         var source = FieldEventCatalog.ReadControllerVersion(observed.RawPayload);
-        if (!Label(source.Rom, 7) || !Label(source.Software, 4) || (source.Rom == code.Rom && source.Software == software))
+        if (!Label(source.Rom, 7) || !Label(source.Software, 4) || (source.Rom == targetRom && source.Software == software))
             throw new InvalidOperationException("The live source version must be known and differ from the expected target version.");
         return new FirmwareConfigurationTransition
         {
@@ -145,7 +151,7 @@ internal static class FirmwareConfigurationTransitionService
             SourceAssignmentId = config.Assignment.Id, SourceAssignmentRevision = config.Assignment.Version,
             SourceTableSetId = config.Source.Id, TargetTableSetId = config.Target.Id,
             SourceSnapshot = SourceSnapshot(config), TargetSnapshot = TargetSnapshot(config), SourceObservationId = observed.Id,
-            SourceControllerRom = source.Rom!, SourceControllerSoftware = source.Software!, TargetControllerRom = code.Rom, TargetControllerSoftware = software!,
+            SourceControllerRom = source.Rom!, SourceControllerSoftware = source.Software!, TargetControllerRom = targetRom, TargetControllerSoftware = software!,
             AutoActivateOnContact = autoActivateOnContact
         };
     }

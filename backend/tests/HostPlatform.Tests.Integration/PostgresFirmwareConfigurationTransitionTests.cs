@@ -214,6 +214,22 @@ public sealed class PostgresFirmwareConfigurationTransitionTests
         Assert.Equal(HttpStatusCode.Created, stageResponse.StatusCode);
         var plan = await stageResponse.Content.ReadFromJsonAsync<JsonElement>();
         var planId = plan.GetProperty("id").GetGuid(); var revision = plan.GetProperty("revision").GetInt32();
+        if (distinctReportedTarget)
+        {
+            await using var identityScope = factory.Services.CreateAsyncScope();
+            var identityDb = identityScope.ServiceProvider.GetRequiredService<HostPlatformDbContext>();
+            var persisted = await identityDb.FirmwareConfigurationTransitions.AsNoTracking().SingleAsync(row => row.Id == planId);
+            Assert.Equal("LABNEW", persisted.TargetControllerRom);
+            Assert.Equal(targetSoftware, persisted.TargetControllerSoftware);
+            Assert.Equal(later.Id, persisted.TargetFirmwareVersionId);
+            var audit = await identityDb.AuditEvents.AsNoTracking().SingleAsync(row => row.Category == "firmware.configuration" &&
+                row.Action == "stage_transition" && row.Resource == planId.ToString());
+            using var declared = JsonDocument.Parse(audit.DetailJson);
+            Assert.Equal("LABNEW", declared.RootElement.GetProperty("expectedControllerRom").GetString());
+            Assert.Equal(targetSoftware, declared.RootElement.GetProperty("expectedControllerSoftware").GetString());
+            Assert.Equal(later.Id, declared.RootElement.GetProperty("TargetFirmwareVersionId").GetGuid());
+            Assert.Equal(TablePayloadHasher.Sha256Hex(code), declared.RootElement.GetProperty("codeRecordSha256").GetString());
+        }
         await AssertSourceUnchanged();
         await RejectActivation();
 
@@ -565,6 +581,22 @@ public sealed class PostgresFirmwareConfigurationTransitionTests
                 await RejectIncoming(incoming); await RejectIncoming(resume);
                 await RejectActivation();
                 await AssertSourceUnchanged();
+                if (distinctReportedTarget)
+                {
+                    clock.Advance(TimeSpan.FromSeconds(1));
+                    await Report("LABOLD", "A001");
+                    await RejectActivation();
+                    await AssertSourceUnchanged();
+                    var unchangedSourceReport = await client.GetFromJsonAsync<JsonElement>(winner);
+                    Assert.False(unchangedSourceReport.GetProperty("firmwareUpdateVerified").GetBoolean());
+                    Assert.Equal(JsonValueKind.Null, unchangedSourceReport.GetProperty("targetVersionObservation").ValueKind);
+                    await Report("OTHER", "A001");
+                    await RejectActivation();
+                    await AssertSourceUnchanged();
+                    var wrongTargetReport = await client.GetFromJsonAsync<JsonElement>(winner);
+                    Assert.False(wrongTargetReport.GetProperty("firmwareUpdateVerified").GetBoolean());
+                    Assert.Equal(JsonValueKind.Null, wrongTargetReport.GetProperty("targetVersionObservation").ValueKind);
+                }
                 // A separate matched target report is needed even after a completed code transport.
                 await Report("LABNEW", targetSoftware);
                 using var activation = await client.PostAsJsonAsync($"{endpoint}/{planId}/activate", new { confirm = true, revision });

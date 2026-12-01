@@ -6,6 +6,7 @@ from pathlib import Path
 import xml.etree.ElementTree as ET
 
 REQUIRED = {
+    'Incoming_code_server_separates_download_revision_from_expected_target_report_identity',
     'Incoming_code_server_job_cutpoint_closes_after_packet_two_and_retains_reason_two_retry',
     'Incoming_code_server_job_cutpoint_does_not_interrupt_another_approved_job',
     'Incoming_code_server_job_cutpoint_refuses_invalid_scope_consumed_arm_and_wrong_initial_reason_without_claiming',

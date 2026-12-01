@@ -44,6 +44,30 @@ it('stages an explicit target version, waits for reported evidence, then activat
   expect(apiPostRaw).toHaveBeenNthCalledWith(3, '/api/firmware/configuration-transitions/plan/activate', { confirm: true, revision: 0 })
 })
 
+it('requires another review when the expected report part changes independently of the schedule', async () => {
+  consoleSession.save('fixture-token', '', 'Fixture admin', 'Admin')
+  vi.spyOn(window, 'confirm').mockReturnValue(true)
+  const plan = { id: 'plan', revision: 0, state: 'staged', sourceTableSetId: 'source', targetTableSetId: 'target',
+    sourceControllerRom: 'LABOLD', sourceControllerSoftware: 'A001', targetControllerRom: 'LABNEW', targetControllerSoftware: 'A001' }
+  vi.mocked(apiGet).mockImplementation(async (url) => url.includes('/options?') ? {
+    observed: { rom: 'LABOLD', software: 'A001', capturedAtUtc: '2026-11-25T12:00:00Z' },
+    schedules: [{ id: 'schedule', rom: 'LABOLD', application: 'B001', availableAtUtc: '2026-11-25T12:00:00Z', completedAtUtc: null }],
+    candidates: [{ id: 'target', name: 'Target set', firmwareLabel: 'Reviewed target' }],
+  } : [])
+  vi.mocked(apiPostRaw).mockResolvedValue(Response.json({ plan, reviewToken: 'reviewed-part' }))
+  render(<MemoryRouter><FirmwareConfigurationTransitionPanel phones={[{ id: 'phone', displayName: 'Fixture phone' }]} /></MemoryRouter>)
+  fireEvent.click(screen.getByRole('button', { name: 'Manage configuration transitions' }))
+  fireEvent.change(await screen.findByLabelText('Published target configuration'), { target: { value: 'target' } })
+  fireEvent.change(screen.getByLabelText('Existing enabled code schedule'), { target: { value: 'schedule' } })
+  fireEvent.change(screen.getByLabelText('Expected controller software label (MT60)'), { target: { value: 'A001' } })
+  fireEvent.change(screen.getByLabelText('Expected controller part number (MT60, optional)'), { target: { value: 'LABNEW' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Preview configuration transition' }))
+  expect(await screen.findByText('LABOLD / A001 to LABNEW / A001')).toBeVisible()
+  expect(apiPostRaw).toHaveBeenLastCalledWith('/api/firmware/configuration-transitions/preview', expect.objectContaining({ expectedControllerRom: 'LABNEW', codeScheduleId: 'schedule' }))
+  fireEvent.change(screen.getByLabelText('Expected controller part number (MT60, optional)'), { target: { value: 'OTHER' } })
+  expect(screen.queryByRole('button', { name: 'Stage reviewed configuration' })).not.toBeInTheDocument()
+})
+
 it('does not offer management actions to a nonadministrator even with a reported target', async () => {
   consoleSession.save('fixture-token', '', 'Fixture operator', 'Operator')
   vi.mocked(apiGet).mockResolvedValueOnce({ observed: null, schedules: [], candidates: [] })
