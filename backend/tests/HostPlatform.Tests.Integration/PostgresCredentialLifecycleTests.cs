@@ -253,18 +253,35 @@ public sealed class PostgresCredentialLifecycleTests
     [PostgresIntegrationFact]
     public async Task Unavailable_failure_evidence_sink_preserves_the_original_startup_error_and_uncommitted_account_state()
     {
-        var connection = await CreateDatabase();
-        await using var db = Context(connection);
-        await DatabaseBaseline.MigrateAsync(db);
-        await db.Database.ExecuteSqlRawAsync("ALTER TABLE \"AuditEvents\" ADD CONSTRAINT lifecycle_evidence_refusal CHECK (\"Category\" <> 'seed-execution')");
-        await using var factory = Factory(connection, username: "refused-admin", password: "short");
-        var error = Assert.ThrowsAny<Exception>(() => factory.CreateClient());
-        Assert.Contains("at least 12 characters", error.ToString(), StringComparison.Ordinal);
-        Assert.DoesNotContain("lifecycle_evidence_refusal", error.ToString(), StringComparison.Ordinal);
-        Assert.Empty(await db.OperatorAccounts.AsNoTracking().ToArrayAsync());
-        Assert.Empty(await db.AuditEvents.AsNoTracking().ToArrayAsync());
-        var constraintExists = await db.Database.SqlQueryRaw<int>("SELECT count(*)::int AS \"Value\" FROM pg_constraint WHERE conname='lifecycle_evidence_refusal'").SingleAsync();
-        Assert.Equal(1, constraintExists);
+        foreach (var failAccountWrite in new[] { false, true })
+        {
+            var connection = await CreateDatabase();
+            await using var db = Context(connection);
+            await DatabaseBaseline.MigrateAsync(db);
+            // Sequences retain attempted-write counts across the rejected
+            // transactions, independently of the application's error receipt.
+            await db.Database.ExecuteSqlRawAsync("""
+                CREATE SEQUENCE lifecycle_account_attempts;
+                CREATE SEQUENCE lifecycle_evidence_attempts;
+                ALTER TABLE "OperatorAccounts" ADD CONSTRAINT lifecycle_account_refusal
+                  CHECK ("Username" <> 'refused-admin' OR nextval('lifecycle_account_attempts') = 0);
+                ALTER TABLE "AuditEvents" ADD CONSTRAINT lifecycle_evidence_refusal
+                  CHECK ("Category" <> 'seed-execution' OR nextval('lifecycle_evidence_attempts') = 0);
+                """);
+            await using var factory = Factory(connection, username: "refused-admin",
+                password: failAccountWrite ? Guid.NewGuid().ToString("N") : "short");
+            var error = Assert.ThrowsAny<Exception>(() => factory.CreateClient());
+            Assert.Contains(failAccountWrite ? "lifecycle_account_refusal" : "at least 12 characters", error.ToString(), StringComparison.Ordinal);
+            Assert.DoesNotContain("lifecycle_evidence_refusal", error.ToString(), StringComparison.Ordinal);
+            Assert.Empty(await db.OperatorAccounts.AsNoTracking().ToArrayAsync());
+            Assert.Empty(await db.AuditEvents.AsNoTracking().ToArrayAsync());
+            var accountAttempts = await db.Database.SqlQueryRaw<long>(
+                "SELECT CASE WHEN is_called THEN last_value ELSE 0 END AS \"Value\" FROM lifecycle_account_attempts").SingleAsync();
+            var evidenceAttempts = await db.Database.SqlQueryRaw<long>(
+                "SELECT CASE WHEN is_called THEN last_value ELSE 0 END AS \"Value\" FROM lifecycle_evidence_attempts").SingleAsync();
+            Assert.Equal(failAccountWrite ? 1L : 0L, accountAttempts);
+            Assert.Equal(1L, evidenceAttempts);
+        }
     }
 
     [PostgresIntegrationFact]
@@ -317,15 +334,37 @@ public sealed class PostgresCredentialLifecycleTests
         Assert.True(SeedContractJson.Serialize(firstLogin) == SeedContractJson.Serialize(ReadLogin()),
             "A refused replay changed the delivered credential receipt.");
 
+        var secondRequest = Guid.NewGuid();
+        var mainReceipt = Path.Combine(directory, "login.json");
+        File.Move(mainReceipt, Path.Combine(directory, "login-before-delivery-failure.json"));
+        Directory.CreateDirectory(mainReceipt);
         db.ChangeTracker.Clear();
-        await SeedContractCommand.ResetAsync(db, Guid.NewGuid(), directory);
-        var secondLogin = ReadLogin();
+        var deliveryError = await Record.ExceptionAsync(() => SeedContractCommand.ResetAsync(db, secondRequest, directory));
+        Assert.True(deliveryError is IOException or UnauthorizedAccessException,
+            "The controlled post-commit private-file delivery failure was not reached.");
+        var committedReceipt = Path.Combine(directory, "login-resets", secondRequest.ToString("D") + ".json");
+        Assert.True(File.Exists(committedReceipt), "The committed request's private receipt was not retained.");
+        var secondLogin = JsonSerializer.Deserialize<SeedContractCommand.LoginReceipt>(
+            File.ReadAllText(committedReceipt), SeedContractJson.Options)!;
         await LoginRejected(client, firstLogin.Username, firstLogin.Password);
         await Session(client, firstToken, HttpStatusCode.Unauthorized);
         var secondToken = await Login(client, secondLogin.Username, secondLogin.Password);
         var secondAccount = await db.OperatorAccounts.AsNoTracking().SingleAsync();
         Assert.Equal(originalAccount.Id, secondAccount.Id);
         Assert.Equal(originalAccount.SessionGeneration + 2, secondAccount.SessionGeneration);
+        // Preserve the empty fault directory; no receipt or run tree is removed.
+        var retainedDirectory = Path.GetFullPath(Path.Combine(directory, "retained-delivery-fault-directory"));
+        var privateRoot = Path.GetFullPath(directory) + Path.DirectorySeparatorChar;
+        Assert.StartsWith(privateRoot, Path.GetFullPath(mainReceipt), StringComparison.Ordinal);
+        Assert.StartsWith(privateRoot, retainedDirectory, StringComparison.Ordinal);
+        Assert.Empty(Directory.EnumerateFileSystemEntries(mainReceipt));
+        Directory.Move(mainReceipt, retainedDirectory);
+        db.ChangeTracker.Clear();
+        await SeedContractCommand.ResetAsync(db, secondRequest, directory);
+        AssertAccountPreserved(secondAccount, await db.OperatorAccounts.AsNoTracking().SingleAsync());
+        Assert.True(SeedContractJson.Serialize(secondLogin) == SeedContractJson.Serialize(ReadLogin()),
+            "Replay did not deliver the exact committed credential receipt.");
+        await Session(client, secondToken, HttpStatusCode.OK);
         db.ChangeTracker.Clear();
         var superseded = await Assert.ThrowsAsync<InvalidOperationException>(() => SeedContractCommand.ResetAsync(db, firstRequest, directory));
         Assert.Contains("superseded", superseded.Message, StringComparison.Ordinal);
