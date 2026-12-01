@@ -83,16 +83,22 @@ public sealed class PostgresFirmwareConfigurationTransitionTests
         Workflow(false, bindJob: true, serveJob: true, resumeAfterInterruption: true, serverCutpoint: true,
             cutpointRefusalControls: true);
 
+    [PostgresIntegrationFact]
+    public Task Incoming_code_server_separates_download_revision_from_expected_target_report_identity() =>
+        Workflow(false, bindJob: true, serveJob: true, distinctReportedTarget: true);
+
     private static async Task Workflow(bool automatic, bool targetInstallContact = true, bool recover = false, bool bindJob = false,
         bool serveJob = false, bool cancelBeforeTransfer = false, bool resumeAfterInterruption = false, bool abandonAfterInterruption = false,
         bool remainingBlockRetry = false, bool legacyRemainderEvidence = false, bool restartRemainder = false,
-        bool serverCutpoint = false, bool wrongCutpointJob = false, bool cutpointRefusalControls = false)
+        bool serverCutpoint = false, bool wrongCutpointJob = false, bool cutpointRefusalControls = false,
+        bool distinctReportedTarget = false)
     {
         var probe = new TcpListener(IPAddress.Loopback, 0); probe.Start();
         var port = ((IPEndPoint)probe.LocalEndpoint).Port;
         var codeProbe = new TcpListener(IPAddress.Loopback, 0); codeProbe.Start();
         var codePort = ((IPEndPoint)codeProbe.LocalEndpoint).Port; codeProbe.Stop(); probe.Stop();
         var clock = new FixtureClock();
+        var targetSoftware = distinctReportedTarget ? "A001" : "A002";
         var cutpointId = Guid.NewGuid();
         var firstCodeSession = Guid.Empty;
         var storage = Directory.CreateTempSubdirectory("coinline-code-binding-fixture-");
@@ -147,7 +153,7 @@ public sealed class PostgresFirmwareConfigurationTransitionTests
         var codeFields = new Dictionary<string, string>
         {
             ["enabled"] = "true", ["startAt"] = DateTime.UtcNow.AddHours(2).ToString("yyyy-MM-dd'T'HH:mm:ss", CultureInfo.InvariantCulture),
-            ["server"] = "12345", ["targetRom"] = "LABNEW", ["targetApp"] = "B001", ["sector-0"] = "true"
+            ["server"] = "12345", ["targetRom"] = distinctReportedTarget ? "LABOLD" : "LABNEW", ["targetApp"] = "B001", ["sector-0"] = "true"
         };
         if (remainingBlockRetry) { codeFields["sector-1"] = "true"; codeFields["sector-2"] = "true"; }
         if (bindJob)
@@ -175,20 +181,35 @@ public sealed class PostgresFirmwareConfigurationTransitionTests
         var schedules = await client.GetFromJsonAsync<JsonElement>($"/api/tables/sets/{codeSet.Id}/schedules");
         var scheduleId = Assert.Single(schedules.EnumerateArray()).GetProperty("id").GetGuid();
         const string endpoint = "/api/firmware/configuration-transitions";
-        var request = new { terminalId = phone.Id, targetSetId = target.Id, codeScheduleId = scheduleId, expectedControllerSoftware = "A002", autoActivateOnContact = automatic };
+        var request = new { terminalId = phone.Id, targetSetId = target.Id, codeScheduleId = scheduleId,
+            expectedControllerSoftware = targetSoftware, expectedControllerRom = distinctReportedTarget ? "LABNEW" : null,
+            autoActivateOnContact = automatic };
         using var anonymous = factory.CreateClient();
         using (var forbidden = await anonymous.PostAsJsonAsync(endpoint + "/preview", request)) Assert.Equal(HttpStatusCode.Unauthorized, forbidden.StatusCode);
         using var previewResponse = await client.PostAsJsonAsync(endpoint + "/preview", request);
         Assert.True(previewResponse.IsSuccessStatusCode, await previewResponse.Content.ReadAsStringAsync());
         var preview = await previewResponse.Content.ReadFromJsonAsync<JsonElement>();
         Assert.Equal("LABNEW", preview.GetProperty("plan").GetProperty("targetControllerRom").GetString());
-        Assert.Equal("A002", preview.GetProperty("plan").GetProperty("targetControllerSoftware").GetString());
+        Assert.Equal(targetSoftware, preview.GetProperty("plan").GetProperty("targetControllerSoftware").GetString());
         Assert.Equal(automatic, preview.GetProperty("plan").GetProperty("autoActivateOnContact").GetBoolean());
-        using (var rejected = await client.PostAsJsonAsync(endpoint, new { request.terminalId, request.targetSetId, request.codeScheduleId, request.expectedControllerSoftware, request.autoActivateOnContact, reviewToken = "stale" }))
+        if (distinctReportedTarget)
+        {
+            using var sameIdentity = await client.PostAsJsonAsync(endpoint + "/preview", new { request.terminalId, request.targetSetId,
+                request.codeScheduleId, expectedControllerRom = "LABOLD", expectedControllerSoftware = "A001" });
+            Assert.Equal(HttpStatusCode.BadRequest, sameIdentity.StatusCode);
+            using var invalidIdentity = await client.PostAsJsonAsync(endpoint + "/preview", new { request.terminalId, request.targetSetId,
+                request.codeScheduleId, expectedControllerRom = "TOO-LONG", request.expectedControllerSoftware });
+            Assert.Equal(HttpStatusCode.BadRequest, invalidIdentity.StatusCode);
+            using var changedIdentity = await client.PostAsJsonAsync(endpoint, new { request.terminalId, request.targetSetId,
+                request.codeScheduleId, expectedControllerRom = "OTHER", request.expectedControllerSoftware,
+                reviewToken = preview.GetProperty("reviewToken").GetString() });
+            Assert.Equal(HttpStatusCode.Conflict, changedIdentity.StatusCode);
+        }
+        using (var rejected = await client.PostAsJsonAsync(endpoint, new { request.terminalId, request.targetSetId, request.codeScheduleId, request.expectedControllerSoftware, request.expectedControllerRom, request.autoActivateOnContact, reviewToken = "stale" }))
             Assert.Equal(HttpStatusCode.Conflict, rejected.StatusCode);
-        using (var changedMode = await client.PostAsJsonAsync(endpoint, new { request.terminalId, request.targetSetId, request.codeScheduleId, request.expectedControllerSoftware, autoActivateOnContact = !automatic, reviewToken = preview.GetProperty("reviewToken").GetString() }))
+        using (var changedMode = await client.PostAsJsonAsync(endpoint, new { request.terminalId, request.targetSetId, request.codeScheduleId, request.expectedControllerSoftware, request.expectedControllerRom, autoActivateOnContact = !automatic, reviewToken = preview.GetProperty("reviewToken").GetString() }))
             Assert.Equal(HttpStatusCode.Conflict, changedMode.StatusCode);
-        using var stageResponse = await client.PostAsJsonAsync(endpoint, new { request.terminalId, request.targetSetId, request.codeScheduleId, request.expectedControllerSoftware,
+        using var stageResponse = await client.PostAsJsonAsync(endpoint, new { request.terminalId, request.targetSetId, request.codeScheduleId, request.expectedControllerSoftware, request.expectedControllerRom,
             request.autoActivateOnContact, reviewToken = preview.GetProperty("reviewToken").GetString() });
         Assert.Equal(HttpStatusCode.Created, stageResponse.StatusCode);
         var plan = await stageResponse.Content.ReadFromJsonAsync<JsonElement>();
@@ -202,7 +223,7 @@ public sealed class PostgresFirmwareConfigurationTransitionTests
             string digest = Convert.ToHexString(SHA256.HashData(image)).ToLowerInvariant();
             string notes = "Independent fixture backup and recovery reviewed.";
             using var packageResponse = await client.PostAsJsonAsync("/api/firmware/packages", new
-            { name = "Generated target", versionLabel = "A002", checksumHex = digest, artifactSizeBytes = image.Length, targetFirmwareVersionId = later.Id });
+            { name = "Generated target", versionLabel = targetSoftware, checksumHex = digest, artifactSizeBytes = image.Length, targetFirmwareVersionId = later.Id });
             packageResponse.EnsureSuccessStatusCode();
             var packageId = (await packageResponse.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("id").GetGuid();
             string packagePath = $"/api/firmware/packages/{packageId}";
@@ -545,7 +566,7 @@ public sealed class PostgresFirmwareConfigurationTransitionTests
                 await RejectActivation();
                 await AssertSourceUnchanged();
                 // A separate matched target report is needed even after a completed code transport.
-                await Report("LABNEW", "A002");
+                await Report("LABNEW", targetSoftware);
                 using var activation = await client.PostAsJsonAsync($"{endpoint}/{planId}/activate", new { confirm = true, revision });
                 Assert.True(activation.IsSuccessStatusCode, await activation.Content.ReadAsStringAsync());
                 var incomingActivated = await activation.Content.ReadFromJsonAsync<JsonElement>();
@@ -573,12 +594,12 @@ public sealed class PostgresFirmwareConfigurationTransitionTests
                 var verified = await client.GetFromJsonAsync<JsonElement>(winner);
                 Assert.True(verified.GetProperty("firmwareUpdateVerified").GetBoolean());
                 Assert.True(verified.GetProperty("targetConfigurationAcknowledged").GetBoolean());
-                Assert.Equal("A002", verified.GetProperty("targetVersionObservation").GetProperty("software").GetString());
+                Assert.Equal(targetSoftware, verified.GetProperty("targetVersionObservation").GetProperty("software").GetString());
                 Assert.NotEqual(JsonValueKind.Null, verified.GetProperty("targetVersionObservation").GetProperty("nccSessionId").ValueKind);
                 var sessionObservation = Assert.Single((await client.GetFromJsonAsync<JsonElement>(observationsPath)).GetProperty("observations").EnumerateArray());
                 Assert.True(sessionObservation.GetProperty("firmwareUpdateVerified").GetBoolean());
                 Assert.Equal("LABNEW", sessionObservation.GetProperty("partNumber").GetString());
-                Assert.Equal("A002", sessionObservation.GetProperty("software").GetString());
+                Assert.Equal(targetSoftware, sessionObservation.GetProperty("software").GetString());
                 Assert.Equal(Guid.Parse(winner.Split('/').Last()), sessionObservation.GetProperty("jobId").GetGuid());
                 CryptographicOperations.ZeroMemory(incoming);
                 if (remainderRequest != null) CryptographicOperations.ZeroMemory(remainderRequest);
@@ -663,7 +684,7 @@ public sealed class PostgresFirmwareConfigurationTransitionTests
         // A diagnostic version record is not an observed reboot.
         var latest = await client.GetFromJsonAsync<JsonElement>($"/api/dlog/transactions?terminalId={phone.Id}&messageType=60");
         using (var imported = await client.PostAsJsonAsync("/api/dlog/transactions/ingest", new { terminalId = phone.Id,
-            nccSessionId = latest[0].GetProperty("nccSessionId").GetGuid(), rawPayloadHex = Convert.ToHexString(Version("LABNEW", "A002")),
+            nccSessionId = latest[0].GetProperty("nccSessionId").GetGuid(), rawPayloadHex = Convert.ToHexString(Version("LABNEW", targetSoftware)),
             direction = (int)DlogDirection.TerminalToHost, messageType = 60, firstByteIsMessageType = true })) Assert.Equal(HttpStatusCode.Created, imported.StatusCode);
         await RejectActivation();
         await Report("LABNEW", "A003");
@@ -677,7 +698,7 @@ public sealed class PostgresFirmwareConfigurationTransitionTests
             if (targetInstallContact)
             {
                 var requestBundle = new byte[42]; requestBundle[0] = 44; requestBundle[1] = 2; requestBundle[2] = 10;
-                Version("LABNEW", "A002").CopyTo(requestBundle, 13); requestBundle[^1] = 13;
+                Version("LABNEW", targetSoftware).CopyTo(requestBundle, 13); requestBundle[^1] = 13;
                 var expected = TableDistributionService.OrderVersionsForDownload(target.Versions.ToArray())
                     .Select(TableDistributionService.GetEffectivePayload).ToArray();
                 await ExchangeDownload(requestBundle, expected);
@@ -685,13 +706,13 @@ public sealed class PostgresFirmwareConfigurationTransitionTests
             else
             {
                 // Report verifies the exact alarm receipt and EOD, with no table transfer.
-                await Report("LABNEW", "A002");
+                await Report("LABNEW", targetSoftware);
             }
             activated = Assert.Single((await client.GetFromJsonAsync<JsonElement>($"{endpoint}?terminalId={phone.Id}")).EnumerateArray());
         }
         else
         {
-            await Report("LABNEW", "A002");
+            await Report("LABNEW", targetSoftware);
             // A target-version phone cannot receive the old source assignment while the plan waits.
             await ExchangeDownload([44, 2], []);
             var ready = Assert.Single((await client.GetFromJsonAsync<JsonElement>($"{endpoint}?terminalId={phone.Id}")).EnumerateArray());
@@ -858,3 +879,4 @@ public sealed class PostgresFirmwareConfigurationTransitionTests
         var result = NccFrameCodec.TryDecode(raw, NccParseMode.Strict); Assert.True(result.Success); return result.Packet!;
     }
 }
+
