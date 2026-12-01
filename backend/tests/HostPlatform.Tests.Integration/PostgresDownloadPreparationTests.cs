@@ -23,6 +23,75 @@ public sealed class PostgresDownloadPreparationTests
 
     [PostgresIntegrationFact]
     public async Task Selected_types_include_each_phones_dependencies_and_only_original_partial_batches_are_acknowledged()
+        => await SelectedTypesFlow(routineCallIn: true);
+
+    [PostgresIntegrationFact]
+    public async Task Ordinary_craft_delivers_the_original_selected_batch()
+        => await SelectedTypesFlow(routineCallIn: false, craftReason: 0x01);
+
+    [PostgresIntegrationFact]
+    public async Task Ordinary_craft_with_cashbox_flag_delivers_the_original_selected_batch()
+        => await SelectedTypesFlow(routineCallIn: false, craftReason: 0x81);
+
+    [PostgresIntegrationFact]
+    public async Task Install_memory_loss_and_unknown_reasons_do_not_claim_a_selected_schedule()
+    {
+        foreach (var reason in new byte[] { 0x82, 0x84, 0x86, 0x00, 0x80, 0x41 })
+        {
+            await using var ncc = new NccFactory();
+            var key = Guid.NewGuid().ToString("N");
+            await using var host = Factory(ncc, key);
+            using var client = host.CreateClient();
+            client.DefaultRequestHeaders.Add("X-API-Key", key);
+            var fixture = await Seed(host.Services, selectedFixture: true);
+            await SignIn(client, fixture.Username, fixture.Password);
+            var phone = fixture.Phones[0];
+            var preview = await Preview(client, [phone.Id], records: [29]);
+            using var prepared = await Confirm(client, [phone.Id], preview, records: [29]);
+            prepared.EnsureSuccessStatusCode();
+            var originalId = (await prepared.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("downloads")[0].GetProperty("batchId").GetGuid();
+            var all = TableDistributionService.SelectDataDownloadRecords(fixture.First.Versions.ToArray(),
+                fixture.First.Versions.Select(row => row.TableDefinition!.TableNumber).ToArray());
+            // A pure cashbox-status request ends its own dialogue without a
+            // table header; it must leave the selected schedule untouched.
+            var cashboxOnly = reason == 0x80;
+            await Transfer(ncc.Port, phone.TerminalIdHex, cashboxOnly ? [] : all.Select(TableDistributionService.GetEffectivePayload).ToArray(),
+                craftReason: reason, cashboxOnly: cashboxOnly);
+            for (var attempt = 0; attempt < 60; attempt++)
+            {
+                await using var scope = host.Services.CreateAsyncScope();
+                var db = scope.ServiceProvider.GetRequiredService<HostPlatformDbContext>();
+                var rows = await db.DownloadBatches.AsNoTracking().Include(row => row.Items).Where(row => row.TerminalId == phone.Id).ToArrayAsync();
+                if (cashboxOnly)
+                {
+                    var untouched = Assert.Single(rows);
+                    Assert.Equal(originalId, untouched.Id);
+                    Assert.Null(untouched.NccSessionId);
+                    Assert.Equal(DownloadBatchStatus.Pending, untouched.Status);
+                    Assert.All(untouched.Items, row => Assert.False(row.Succeeded));
+                    Assert.Null((await db.ScheduledTableDownloads.SingleAsync(row => row.Id == untouched.ScheduleId)).CompletedAtUtc);
+                    break;
+                }
+                var completed = rows.SingleOrDefault(row => row.Id != originalId && row.Status == DownloadBatchStatus.Completed);
+                if (completed != null)
+                {
+                    Assert.Equal(DownloadScope.Full, completed.Scope);
+                    Assert.Equal(all.Select(row => row.Id), completed.Items.OrderBy(row => row.StepIndex).Select(row => row.TableVersionId));
+                    Assert.All(completed.Items, row => Assert.True(row.Succeeded));
+                    var original = Assert.Single(rows, row => row.Id == originalId);
+                    Assert.NotEqual(DownloadBatchStatus.Completed, original.Status);
+                    Assert.Null(original.NccSessionId);
+                    Assert.All(original.Items, row => Assert.False(row.Succeeded));
+                    Assert.Equal(2, rows.Length);
+                    break;
+                }
+                if (attempt == 59) Assert.Fail($"Non-ordinary reason 0x{reason:X2} did not complete its separate full transfer.");
+                await Task.Delay(100);
+            }
+        }
+    }
+
+    private static async Task SelectedTypesFlow(bool routineCallIn, byte craftReason = 0x01)
     {
         await using var ncc = new NccFactory();
         var key = Guid.NewGuid().ToString("N");
@@ -69,7 +138,7 @@ public sealed class PostgresDownloadPreparationTests
             var batchId = downloads[index].GetProperty("batchId").GetGuid();
             var set = index == 0 ? fixture.First : fixture.Second;
             var expected = TableDistributionService.SelectDataDownloadRecords(set.Versions.ToArray(), [29]);
-            await Transfer(ncc.Port, fixture.Phones[index].TerminalIdHex, expected.Select(TableDistributionService.GetEffectivePayload).ToArray(), routineCallIn: true);
+            await Transfer(ncc.Port, fixture.Phones[index].TerminalIdHex, expected.Select(TableDistributionService.GetEffectivePayload).ToArray(), routineCallIn, craftReason);
             for (var attempt = 0; attempt < 60; attempt++)
             {
                 await using var scope = host.Services.CreateAsyncScope();
@@ -426,16 +495,24 @@ public sealed class PostgresDownloadPreparationTests
     private static Task<HttpResponseMessage> Confirm(HttpClient client, Guid[] ids, JsonElement preview, DateTimeOffset? ready = null, int[]? records = null) =>
         client.PostAsJsonAsync(Preparation, new { terminalIds = ids, availableAtUtc = ready, recordNumbers = records, previewToken = preview.GetProperty("previewToken").GetString() });
 
-    private static async Task Transfer(int port, string wireId, IReadOnlyList<byte[]> expected, bool routineCallIn = false)
+    private static async Task Transfer(int port, string wireId, IReadOnlyList<byte[]> expected, bool routineCallIn = false, byte craftReason = 0x01,
+        bool cashboxOnly = false)
     {
         using var tcp = new TcpClient();
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
         await tcp.ConnectAsync(IPAddress.Loopback, port, deadline.Token);
         var wire = Convert.FromHexString(wireId);
         var stream = tcp.GetStream();
-        await stream.WriteAsync(Packet(0, routineCallIn ? [8] : [44, 1]), deadline.Token);
+        await stream.WriteAsync(Packet(0, routineCallIn ? [8] : [44, craftReason]), deadline.Token);
         AssertAck(await Read());
         var header = await Read();
+        if (cashboxOnly)
+        {
+            Assert.Empty(expected);
+            Assert.Equal(new byte[] { 13 }, header.Data);
+            await stream.WriteAsync(Packet((byte)(NccControl.Ack | NccControl.Clr | header.Control)), deadline.Token);
+            return;
+        }
         Assert.Equal(new byte[] { 18 }, header.Data);
         await stream.WriteAsync(Packet((byte)(NccControl.Ack | header.Control)), deadline.Token);
         byte id = 1;

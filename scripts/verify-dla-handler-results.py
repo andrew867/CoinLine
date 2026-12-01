@@ -6,6 +6,10 @@ from pathlib import Path
 import xml.etree.ElementTree as ET
 
 REQUIRED = {
+    'Ordinary_craft_delivers_only_selected_MT35_call_in_settings',
+    'Ordinary_craft_delivers_the_original_selected_batch',
+    'Ordinary_craft_with_cashbox_flag_delivers_the_original_selected_batch',
+    'Install_memory_loss_and_unknown_reasons_do_not_claim_a_selected_schedule',
     'Incoming_code_server_separates_download_revision_from_expected_target_report_identity',
     'Incoming_code_server_job_cutpoint_closes_after_packet_two_and_retains_reason_two_retry',
     'Incoming_code_server_job_cutpoint_does_not_interrupt_another_approved_job',
