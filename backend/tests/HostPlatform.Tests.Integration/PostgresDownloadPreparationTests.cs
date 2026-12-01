@@ -299,6 +299,52 @@ public sealed class PostgresDownloadPreparationTests
         Assert.Fail("The scheduled worker did not prepare the frozen configurations.");
     }
 
+    [PostgresIntegrationFact]
+    public async Task Ordinary_craft_delivers_only_selected_MT35_call_in_settings()
+    {
+        await using var ncc = new NccFactory();
+        var key = Guid.NewGuid().ToString("N");
+        await using var host = Factory(ncc, key);
+        using var client = host.CreateClient();
+        client.DefaultRequestHeaders.Add("X-API-Key", key);
+        var fixture = await Seed(host.Services, selectedFixture: true);
+        await SignIn(client, fixture.Username, fixture.Password);
+        var phone = fixture.Phones[0];
+        var callIn = NativeTableLayouts.CreateDraftTemplate(Assert.Single(NativeTableLayouts.DraftTemplates(35)));
+        await using (var scope = host.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<HostPlatformDbContext>();
+            db.TableVersions.Add(new TableVersion { TableSetId = fixture.First.Id,
+                TableDefinition = new TableDefinition { TableNumber = 35, Name = "Fixture call-in settings" },
+                TableRevision = 1, SortOrder = 4, EmbeddedPayload = callIn, PayloadSha256Hex = TablePayloadHasher.Sha256Hex(callIn) });
+            await db.SaveChangesAsync();
+        }
+        var preview = await Preview(client, [phone.Id], records: [35]);
+        using var prepared = await Confirm(client, [phone.Id], preview, records: [35]);
+        prepared.EnsureSuccessStatusCode();
+        var batchId = (await prepared.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("downloads")[0].GetProperty("batchId").GetGuid();
+        await Transfer(ncc.Port, phone.TerminalIdHex, [callIn]);
+        for (var attempt = 0; attempt < 60; attempt++)
+        {
+            await using var scope = host.Services.CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService<HostPlatformDbContext>();
+            var rows = await db.DownloadBatches.AsNoTracking().Include(row => row.Items).Where(row => row.TerminalId == phone.Id).ToArrayAsync();
+            var batch = Assert.Single(rows);
+            Assert.Equal(batchId, batch.Id);
+            if (batch.Status == DownloadBatchStatus.Completed)
+            {
+                Assert.Equal(DownloadScope.Partial, batch.Scope);
+                Assert.True(Assert.Single(batch.Items).Succeeded);
+                var schedule = await db.ScheduledTableDownloads.SingleAsync(row => row.Id == batch.ScheduleId);
+                Assert.Equal(new[] { 35 }, schedule.RecordNumbers);
+                Assert.NotNull(schedule.CompletedAtUtc);
+                return;
+            }
+            await Task.Delay(100);
+        }
+        Assert.Fail("The actual selected MT35 batch did not complete.");
+    }
+
     private static WebApplicationFactory<Program> Factory(NccFactory ncc, string key) => ncc.WithWebHostBuilder(web => web
         .UseEnvironment("Production").UseSetting("ConnectionStrings:Default", Environment.GetEnvironmentVariable(PostgresIntegrationFact.ConnectionVariable))
         .UseSetting("Security:Mode", "ApiKey").UseSetting("Security:ApiKeys:0", key)
