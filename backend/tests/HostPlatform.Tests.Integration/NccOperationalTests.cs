@@ -2979,13 +2979,18 @@ public class NccOperationalTests(NccListenFixture fx) : IClassFixture<NccListenF
             Assert.Equal(new byte[] { 13 }, completed.Data);
             await AckAsync(callback, completed);
             await WaitNewBatchAsync(before, 2);
+            var completedBatchIds = await BatchIdsAsync();
             Assert.NotEqual(JsonValueKind.Null, (await ReadStatusAsync()).GetProperty("returnedAtUtc").ValueKind);
             await callback.Stream.WriteAsync(NccFrameCodec.Encode(new NccWirePacket
             {
                 Control = 2, TerminalId = wireId, Data = [DlogCallbackWire.Return]
             }));
             AssertAck(await ReadFrameAsync(callback.Stream, TimeSpan.FromSeconds(5)));
-            Assert.Equal(new byte[] { 13 }, (await ReadAsync(callback)).Data);
+            await ReadClockOfferAsync(callback);
+            var finalEnd = await ReadAsync(callback);
+            Assert.Equal(new byte[] { 13 }, finalEnd.Data);
+            await AckAsync(callback, finalEnd);
+            Assert.True(completedBatchIds.SetEquals(await BatchIdsAsync()));
         }
         finally
         {
@@ -3113,6 +3118,9 @@ public class NccOperationalTests(NccListenFixture fx) : IClassFixture<NccListenF
         // Another return without a newly acknowledged callback cannot start a
         // third download or mutate either of the already completed batches.
         await SendAsync(1, [DlogCallbackWire.Return]);
+        var finalClock = await ReadAndAckAsync();
+        Assert.Equal(DlogTimeSyncWire.Response, finalClock.Data[0]);
+        Assert.NotNull(DlogTimeSyncWire.DecodeResponse(finalClock.Data));
         Assert.Equal(new byte[] { 13 }, (await ReadAndAckAsync()).Data);
         Assert.True(allPrepared.SetEquals(await BatchIdsAsync()));
         Assert.Equal(assignment, (await fx.Client.GetFromJsonAsync<JsonElement>(assignmentPath, Json)).GetProperty("tableSetId").GetGuid());
