@@ -37,6 +37,16 @@ public sealed class PostgresCallInClockTests
     public Task Explicit_time_request_without_updates_offers_time_before_end() => ClockBeforeEnd(36);
 
     [PostgresIntegrationFact]
+    public Task Installation_retries_retain_time_and_ignore_wrong_sequence_controls() => ClockBeforeEnd(44, retries: true, installReason: 2);
+
+    [PostgresIntegrationFact]
+    public async Task New_install_call_in_callback_and_time_dialogues_offer_fresh_calendars()
+    {
+        foreach (var type in new byte[] { 44, 8, 9, 36 })
+            await ClockBeforeEnd(type, installReason: 2, freshAgain: true);
+    }
+
+    [PostgresIntegrationFact]
     public Task Call_in_retries_retain_time_and_ignore_wrong_sequence_controls() => ClockBeforeEnd(8, retries: true);
 
     [PostgresIntegrationFact]
@@ -48,7 +58,7 @@ public sealed class PostgresCallInClockTests
     [PostgresIntegrationFact]
     public Task Callback_return_starts_only_the_original_selected_schedule_after_time_ack() => ClockBeforeEnd(9, retries: true, scheduled: true);
 
-    private static async Task ClockBeforeEnd(byte requestType, bool retries = false, bool scheduled = false, byte installReason = 0)
+    private static async Task ClockBeforeEnd(byte requestType, bool retries = false, bool scheduled = false, byte installReason = 0, bool freshAgain = false)
     {
         await using var ncc = new NccFactory();
         var key = Guid.NewGuid().ToString("N");
@@ -126,7 +136,7 @@ public sealed class PostgresCallInClockTests
             SameOffer(await Read(), time);
             foreach (var control in new byte[] { 0, NccControl.ReTrans })
             {
-                await stream.WriteAsync(Packet(control, [requestType]), deadline.Token);
+                await stream.WriteAsync(Packet(control, request), deadline.Token);
                 Assert.NotEqual(0, (await Read()).Control & NccControl.Ack);
                 SameOffer(await Read(), time);
                 await Unclaimed();
@@ -154,7 +164,22 @@ public sealed class PostgresCallInClockTests
             await stream.WriteAsync(Packet((byte)(NccControl.Nack | end.Control)), deadline.Token);
             SameOffer(await Read(), end);
         }
-        await stream.WriteAsync(Packet((byte)(NccControl.Ack | NccControl.Clr | end.Control)), deadline.Token);
+        await stream.WriteAsync(Packet((byte)(NccControl.Ack | (freshAgain ? 0 : NccControl.Clr) | end.Control)), deadline.Token);
+        if (freshAgain)
+        {
+            ncc.Clock.Advance(TimeSpan.FromMinutes(2));
+            await stream.WriteAsync(Packet(2, request), deadline.Token);
+            Assert.NotEqual(0, (await Read()).Control & NccControl.Ack);
+            var fresh = await Read();
+            Assert.Equal(DlogTimeSyncWire.Response, fresh.Data[0]);
+            var calendar = DlogTimeSyncWire.DecodeResponse(fresh.Data);
+            Assert.NotNull(calendar);
+            Assert.InRange(calendar.Value, offered.Value.AddMinutes(2), ncc.Clock.GetUtcNow().UtcDateTime);
+            await stream.WriteAsync(Packet((byte)(NccControl.Ack | fresh.Control)), deadline.Token);
+            var completed = await Read();
+            Assert.Equal(new byte[] { 13 }, completed.Data);
+            await stream.WriteAsync(Packet((byte)(NccControl.Ack | NccControl.Clr | completed.Control)), deadline.Token);
+        }
         if (originalBatch is { } completedId)
         {
             for (var attempt = 0; attempt < 60; attempt++)

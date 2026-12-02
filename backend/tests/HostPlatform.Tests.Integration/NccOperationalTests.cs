@@ -906,6 +906,7 @@ public class NccOperationalTests(NccListenFixture fx) : IClassFixture<NccListenF
         await using var combined = await OpenAsync();
         await combined.Stream.WriteAsync(Message(wire, [44, 0x81]));
         AssertAck(await ReadFrameAsync(combined.Stream, TimeSpan.FromSeconds(5)));
+        await ReadClockOfferAsync(combined);
         var header = Decode(await ReadFrameAsync(combined.Stream, TimeSpan.FromSeconds(5)));
         byte[] expectedHeader = [18, .. replacement];
         Assert.Equal(expectedHeader, header.Data);
@@ -1138,6 +1139,7 @@ public class NccOperationalTests(NccListenFixture fx) : IClassFixture<NccListenF
             {
                 await call.Stream.WriteAsync(Message(id, [44, 1]));
                 AssertAck(await ReadFrameAsync(call.Stream, TimeSpan.FromSeconds(5)));
+                await ReadClockOfferAsync(call);
                 var begin = Decode(await ReadFrameAsync(call.Stream, TimeSpan.FromSeconds(5)));
                 Assert.Equal(new byte[] { 18 }, begin.Data);
                 await call.Stream.WriteAsync(Control((byte)(NccControl.Ack | begin.Control)));
@@ -1405,6 +1407,7 @@ public class NccOperationalTests(NccListenFixture fx) : IClassFixture<NccListenF
             await using var link = await OpenAsync();
             await link.Stream.WriteAsync(Message(KnownId, [44, 2]));
             AssertAck(await ReadFrameAsync(link.Stream, TimeSpan.FromSeconds(5)));
+            await ReadClockOfferAsync(link);
             var header = Decode(await ReadFrameAsync(link.Stream, TimeSpan.FromSeconds(5)));
             Assert.Equal(new byte[] { 18 }, header.Data);
             await link.Stream.WriteAsync(Control((byte)(NccControl.Ack | header.Control)));
@@ -1475,6 +1478,7 @@ public class NccOperationalTests(NccListenFixture fx) : IClassFixture<NccListenF
             await using var link = await OpenAsync();
             await link.Stream.WriteAsync(Message(KnownId, [44, 2]));
             AssertAck(await ReadFrameAsync(link.Stream, TimeSpan.FromSeconds(5)));
+            await ReadClockOfferAsync(link);
             var header = Decode(await ReadFrameAsync(link.Stream, TimeSpan.FromSeconds(5)));
             Assert.Equal(new byte[] { 18 }, header.Data);
             await link.Stream.WriteAsync(Control((byte)(NccControl.Ack | NccControl.PacketId(header.Control))));
@@ -1610,6 +1614,7 @@ public class NccOperationalTests(NccListenFixture fx) : IClassFixture<NccListenF
                 await using var refused = await OpenAsync();
                 await refused.Stream.WriteAsync(Message(KnownId, query));
                 AssertAck(await ReadFrameAsync(refused.Stream, TimeSpan.FromSeconds(5)));
+                if (query is [8] or [9] or [44, ..]) await ReadClockOfferAsync(refused);
                 Assert.Equal(new byte[] { 13 }, Decode(await ReadFrameAsync(refused.Stream, TimeSpan.FromSeconds(5))).Data);
             }
             var batchSchedule = (await fx.Client.GetFromJsonAsync<JsonElement>($"{path}/schedules", Json))[0];
@@ -1624,6 +1629,7 @@ public class NccOperationalTests(NccListenFixture fx) : IClassFixture<NccListenF
             await using var accepted = await OpenAsync();
             await accepted.Stream.WriteAsync(Message(KnownId, [44, 2]));
             AssertAck(await ReadFrameAsync(accepted.Stream, TimeSpan.FromSeconds(5)));
+            await ReadClockOfferAsync(accepted);
             var header = Decode(await ReadFrameAsync(accepted.Stream, TimeSpan.FromSeconds(5)));
             Assert.Equal(new byte[] { 18 }, header.Data);
             await accepted.Stream.WriteAsync(Control((byte)(NccControl.Ack | header.Control)));
@@ -1679,6 +1685,7 @@ public class NccOperationalTests(NccListenFixture fx) : IClassFixture<NccListenF
             await using var install = await OpenAsync();
             await install.Stream.WriteAsync(Message(KnownId, [44, 2]));
             AssertAck(await ReadFrameAsync(install.Stream, TimeSpan.FromSeconds(5)));
+            await ReadClockOfferAsync(install);
             var header = Decode(await ReadFrameAsync(install.Stream, TimeSpan.FromSeconds(5)));
             Assert.Equal(new byte[] { 18 }, header.Data);
             await install.Stream.WriteAsync(Control((byte)(NccControl.Ack | header.Control)));
@@ -1790,6 +1797,7 @@ public class NccOperationalTests(NccListenFixture fx) : IClassFixture<NccListenF
             var wire = Convert.FromHexString(secondWireId);
             await callIn.Stream.WriteAsync(Message(wire, [8]));
             AssertAck(await ReadFrameAsync(callIn.Stream, TimeSpan.FromSeconds(5)));
+            await ReadClockOfferAsync(callIn);
             var header = Decode(await ReadFrameAsync(callIn.Stream, TimeSpan.FromSeconds(5)));
             Assert.Equal(new byte[] { 18 }, header.Data);
             await callIn.Stream.WriteAsync(Control((byte)(NccControl.Ack | header.Control)));
@@ -1972,6 +1980,7 @@ public class NccOperationalTests(NccListenFixture fx) : IClassFixture<NccListenF
             var wire = Convert.FromHexString(wireId);
             await callIn.Stream.WriteAsync(Message(wire, [8]));
             AssertAck(await ReadFrameAsync(callIn.Stream, TimeSpan.FromSeconds(5)));
+            await ReadClockOfferAsync(callIn);
             var header = Decode(await ReadFrameAsync(callIn.Stream, TimeSpan.FromSeconds(5)));
             Assert.Equal(new byte[] { 18 }, header.Data);
             await callIn.Stream.WriteAsync(Control((byte)(NccControl.Ack | header.Control)));
@@ -2053,6 +2062,7 @@ public class NccOperationalTests(NccListenFixture fx) : IClassFixture<NccListenF
             {
                 await install.Stream.WriteAsync(Message(KnownId, [44, 2]));
                 AssertAck(await ReadFrameAsync(install.Stream, TimeSpan.FromSeconds(5)));
+                await ReadClockOfferAsync(install);
                 var header = Decode(await ReadFrameAsync(install.Stream, TimeSpan.FromSeconds(5)));
                 Assert.Equal(new byte[] { 18 }, header.Data);
                 await install.Stream.WriteAsync(Control((byte)(NccControl.Ack | header.Control)));
@@ -2068,6 +2078,7 @@ public class NccOperationalTests(NccListenFixture fx) : IClassFixture<NccListenF
             {
                 await callIn.Stream.WriteAsync(Message(KnownId, [8]));
                 AssertAck(await ReadFrameAsync(callIn.Stream, TimeSpan.FromSeconds(5)));
+                await ReadClockOfferAsync(callIn);
                 var header = Decode(await ReadFrameAsync(callIn.Stream, TimeSpan.FromSeconds(5)));
                 Assert.Equal(new byte[] { 18 }, header.Data);
                 await callIn.Stream.WriteAsync(Control((byte)(NccControl.Ack | header.Control)));
@@ -2108,6 +2119,7 @@ public class NccOperationalTests(NccListenFixture fx) : IClassFixture<NccListenF
                 {
                     await callIn.Stream.WriteAsync(Message(KnownId, [8]));
                     AssertAck(await ReadFrameAsync(callIn.Stream, TimeSpan.FromSeconds(5)));
+                    await ReadClockOfferAsync(callIn);
                     var header = Decode(await ReadFrameAsync(callIn.Stream, TimeSpan.FromSeconds(5)));
                     Assert.Equal(new byte[] { 18 }, header.Data);
                     await callIn.Stream.WriteAsync(Control((byte)(NccControl.Ack | header.Control)));
@@ -2157,6 +2169,7 @@ public class NccOperationalTests(NccListenFixture fx) : IClassFixture<NccListenF
             {
                 await expired.Stream.WriteAsync(Message(KnownId, [8]));
                 AssertAck(await ReadFrameAsync(expired.Stream, TimeSpan.FromSeconds(5)));
+                await ReadClockOfferAsync(expired);
                 Assert.Equal(new byte[] { 13 }, Decode(await ReadFrameAsync(expired.Stream, TimeSpan.FromSeconds(5))).Data);
             }
             Assert.True(before.SetEquals(await BatchIdsAsync()));
@@ -2221,6 +2234,7 @@ public class NccOperationalTests(NccListenFixture fx) : IClassFixture<NccListenF
         await using var link = await OpenAsync();
         await link.Stream.WriteAsync(Message(wire, [8]));
         AssertAck(await ReadFrameAsync(link.Stream, TimeSpan.FromSeconds(5)));
+        await ReadClockOfferAsync(link);
         var header = Decode(await ReadFrameAsync(link.Stream, TimeSpan.FromSeconds(5)));
         Assert.Equal(new byte[] { 18 }, header.Data);
         await link.Stream.WriteAsync(Control((byte)(NccControl.Ack | header.Control)));
@@ -2274,6 +2288,7 @@ public class NccOperationalTests(NccListenFixture fx) : IClassFixture<NccListenF
             {
                 await early.Stream.WriteAsync(Message(KnownId, [8]));
                 AssertAck(await ReadFrameAsync(early.Stream, TimeSpan.FromSeconds(5)));
+                await ReadClockOfferAsync(early);
                 Assert.Equal(new byte[] { 13 }, Decode(await ReadFrameAsync(early.Stream, TimeSpan.FromSeconds(5))).Data);
             }
             Assert.True(before.SetEquals(await BatchIdsAsync()));
@@ -2309,6 +2324,7 @@ public class NccOperationalTests(NccListenFixture fx) : IClassFixture<NccListenF
             {
                 await interrupted.Stream.WriteAsync(Message(KnownId, [8]));
                 AssertAck(await ReadFrameAsync(interrupted.Stream, TimeSpan.FromSeconds(5)));
+                await ReadClockOfferAsync(interrupted);
                 Assert.Equal(new byte[] { 18 }, Decode(await ReadFrameAsync(interrupted.Stream, TimeSpan.FromSeconds(5))).Data);
                 schedule = (await fx.Client.GetFromJsonAsync<JsonElement>(path, Json))[0];
                 Assert.Equal("Delivering", schedule.GetProperty("status").GetString());
@@ -2322,6 +2338,7 @@ public class NccOperationalTests(NccListenFixture fx) : IClassFixture<NccListenF
                 await using var competing = await OpenAsync();
                 await competing.Stream.WriteAsync(Message(KnownId, [8]));
                 AssertAck(await ReadFrameAsync(competing.Stream, TimeSpan.FromSeconds(5)));
+                await ReadClockOfferAsync(competing);
                 Assert.Equal(new byte[] { 13 }, Decode(await ReadFrameAsync(competing.Stream, TimeSpan.FromSeconds(5))).Data);
             }
             await WaitBatchAsync(preparedId, 3);
@@ -2338,6 +2355,7 @@ public class NccOperationalTests(NccListenFixture fx) : IClassFixture<NccListenF
             {
                 await callback.Stream.WriteAsync(Message(KnownId, [9]));
                 AssertAck(await ReadFrameAsync(callback.Stream, TimeSpan.FromSeconds(5)));
+                await ReadClockOfferAsync(callback);
                 var header = Decode(await ReadFrameAsync(callback.Stream, TimeSpan.FromSeconds(5)));
                 Assert.Equal(new byte[] { 18 }, header.Data);
                 await callback.Stream.WriteAsync(Control((byte)(NccControl.Ack | header.Control)));
@@ -2385,6 +2403,7 @@ public class NccOperationalTests(NccListenFixture fx) : IClassFixture<NccListenF
             await using var routine = await OpenAsync();
             await routine.Stream.WriteAsync(Message(KnownId, [8]));
             AssertAck(await ReadFrameAsync(routine.Stream, TimeSpan.FromSeconds(5)));
+            await ReadClockOfferAsync(routine);
             Assert.Equal(new byte[] { 13 }, Decode(await ReadFrameAsync(routine.Stream, TimeSpan.FromSeconds(5))).Data);
             Assert.True(delivered.SetEquals(await BatchIdsAsync()));
         }
@@ -2438,6 +2457,7 @@ public class NccOperationalTests(NccListenFixture fx) : IClassFixture<NccListenF
         {
             await link.Stream.WriteAsync(Message(wire, [8]));
             AssertAck(await ReadFrameAsync(link.Stream, TimeSpan.FromSeconds(5)));
+            await ReadClockOfferAsync(link);
             var end = Decode(await ReadFrameAsync(link.Stream, TimeSpan.FromSeconds(5)));
             Assert.Equal(new byte[] { 13 }, end.Data);
             await link.Stream.WriteAsync(Control((byte)(NccControl.Ack | NccControl.Clr | end.Control)));
@@ -2460,6 +2480,7 @@ public class NccOperationalTests(NccListenFixture fx) : IClassFixture<NccListenF
         {
             await link.Stream.WriteAsync(Message(wire, [8]));
             AssertAck(await ReadFrameAsync(link.Stream, TimeSpan.FromSeconds(5)));
+            await ReadClockOfferAsync(link);
             var header = Decode(await ReadFrameAsync(link.Stream, TimeSpan.FromSeconds(5)));
             Assert.Equal(new byte[] { 18 }, header.Data);
             await link.Stream.WriteAsync(Control((byte)(NccControl.Ack | header.Control)));
@@ -2499,6 +2520,7 @@ public class NccOperationalTests(NccListenFixture fx) : IClassFixture<NccListenF
         {
             await link.Stream.WriteAsync(Message(wire, [8]));
             AssertAck(await ReadFrameAsync(link.Stream, TimeSpan.FromSeconds(5)));
+            await ReadClockOfferAsync(link);
             var header = Decode(await ReadFrameAsync(link.Stream, TimeSpan.FromSeconds(5)));
             Assert.Equal(new byte[] { 18 }, header.Data);
             await link.Stream.WriteAsync(Control((byte)(NccControl.Ack | header.Control)));
@@ -2590,6 +2612,7 @@ public class NccOperationalTests(NccListenFixture fx) : IClassFixture<NccListenF
         await using var link = await OpenAsync();
         await link.Stream.WriteAsync(Message(KnownId, [44, 2]));
         AssertAck(await ReadFrameAsync(link.Stream, TimeSpan.FromSeconds(5)));
+        await ReadClockOfferAsync(link);
         var end = Decode(await ReadFrameAsync(link.Stream, TimeSpan.FromSeconds(5)));
         Assert.Equal(new byte[] { 13 }, end.Data);
 
@@ -2612,6 +2635,7 @@ public class NccOperationalTests(NccListenFixture fx) : IClassFixture<NccListenF
             await using var link = await OpenAsync();
             await link.Stream.WriteAsync(Message(KnownId, [44, 2]));
             AssertAck(await ReadFrameAsync(link.Stream, TimeSpan.FromSeconds(5)));
+            await ReadClockOfferAsync(link);
             var header = Decode(await ReadFrameAsync(link.Stream, TimeSpan.FromSeconds(5)));
             Assert.Equal(new byte[] { 18 }, header.Data);
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() => ReadFrameAsync(link.Stream, TimeSpan.FromMilliseconds(500)));
@@ -2693,6 +2717,7 @@ public class NccOperationalTests(NccListenFixture fx) : IClassFixture<NccListenF
             {
                 await link.Stream.WriteAsync(Message(KnownId, [44, 2]));
                 AssertAck(await ReadFrameAsync(link.Stream, TimeSpan.FromSeconds(5)));
+                await ReadClockOfferAsync(link);
                 var header = Decode(await ReadFrameAsync(link.Stream, TimeSpan.FromSeconds(5)));
                 Assert.Equal(new byte[] { 18 }, header.Data);
                 await link.Stream.WriteAsync(Control((byte)(NccControl.Ack | header.Control)));
@@ -2761,6 +2786,7 @@ public class NccOperationalTests(NccListenFixture fx) : IClassFixture<NccListenF
             {
                 await link.Stream.WriteAsync(Message(KnownId, [44, 2]));
                 AssertAck(await ReadFrameAsync(link.Stream, TimeSpan.FromSeconds(5)));
+                await ReadClockOfferAsync(link);
                 var header = Decode(await ReadFrameAsync(link.Stream, TimeSpan.FromSeconds(5)));
                 Assert.Equal(new byte[] { 18 }, header.Data);
                 if (acknowledgeTable)
@@ -2937,6 +2963,7 @@ public class NccOperationalTests(NccListenFixture fx) : IClassFixture<NccListenF
                 Control = 1, TerminalId = wireId, Data = [DlogCallbackWire.Return]
             }));
             AssertAck(await ReadFrameAsync(callback.Stream, TimeSpan.FromSeconds(5)));
+            await ReadClockOfferAsync(callback);
             var header = await ReadAsync(callback);
             Assert.Equal(new byte[] { 18 }, header.Data);
             await AckAsync(callback, header);
@@ -2972,6 +2999,7 @@ public class NccOperationalTests(NccListenFixture fx) : IClassFixture<NccListenF
         {
             await link.Stream.WriteAsync(Message(wireId, [type]));
             AssertAck(await ReadFrameAsync(link.Stream, TimeSpan.FromSeconds(5)));
+            if (type is 8 or 9) await ReadClockOfferAsync(link);
             var offer = await ReadAsync(link);
             Assert.Equal(expected, offer.Data);
             return offer;
@@ -3041,6 +3069,7 @@ public class NccOperationalTests(NccListenFixture fx) : IClassFixture<NccListenF
 
         // Craft still receives its ordinary data assignment, not the code record.
         await SendAsync(1, [DlogTableRequestWire.MessageType, DlogTableRequestWire.CraftUpdate]);
+        Assert.Equal(DlogTimeSyncWire.Response, (await ReadAndAckAsync()).Data[0]);
         Assert.Equal(new byte[] { 18 }, (await ReadAndAckAsync()).Data);
         await ReadTariffAsync();
         await SendAsync(2, [14, 73]);
@@ -3056,6 +3085,7 @@ public class NccOperationalTests(NccListenFixture fx) : IClassFixture<NccListenF
         // A distinct acknowledged MT9 after the full dialogue must run its own
         // batch on the SAME socket, rather than merely being marked returned.
         await SendAsync(3, [DlogCallbackWire.Return]);
+        Assert.Equal(DlogTimeSyncWire.Response, (await ReadAndAckAsync()).Data[0]);
         Assert.Equal(new byte[] { 18 }, (await ReadAndAckAsync()).Data);
         if (codeOnly)
         {
@@ -3333,6 +3363,7 @@ public class NccOperationalTests(NccListenFixture fx) : IClassFixture<NccListenF
         {
             await install.Stream.WriteAsync(Message(Convert.FromHexString(wire), [44, 2]));
             AssertAck(await ReadFrameAsync(install.Stream, TimeSpan.FromSeconds(5)));
+            await ReadClockOfferAsync(install);
             var header = await ReadAsync(install);
             Assert.Equal(new byte[] { 18 }, header.Data);
             await AckAsync(install, header);
@@ -3343,6 +3374,7 @@ public class NccOperationalTests(NccListenFixture fx) : IClassFixture<NccListenF
         {
             await callIn.Stream.WriteAsync(Message(Convert.FromHexString(wire), [8]));
             AssertAck(await ReadFrameAsync(callIn.Stream, TimeSpan.FromSeconds(5)));
+            await ReadClockOfferAsync(callIn);
             var header = await ReadAsync(callIn);
             Assert.Equal(new byte[] { 18 }, header.Data);
             await AckAsync(callIn, header);
@@ -3501,9 +3533,10 @@ public class NccOperationalTests(NccListenFixture fx) : IClassFixture<NccListenF
             var request = trigger == 8 ? new byte[] { 8 } : new byte[] { 44, 1 };
             await call.Stream.WriteAsync(Message(KnownId, request));
             AssertAck(await ReadFrameAsync(call.Stream, TimeSpan.FromSeconds(5)));
+            await ReadClockOfferAsync(call);
             var header = Decode(await ReadFrameAsync(call.Stream, TimeSpan.FromSeconds(5)));
             Assert.Equal(new byte[] { 18 }, header.Data);
-            var active = await fx.Client.GetFromJsonAsync<JsonElement>(batchPath, Json);
+            var active = await WaitBatchAsync(batchId, 1);
             Assert.Equal(1, active.GetProperty("status").GetInt32());
             var sessionId = active.GetProperty("nccSessionId").GetGuid();
             using var cancel = await fx.Client.PostAsync($"{batchPath}/cancel?confirm=true", null);
@@ -3513,6 +3546,7 @@ public class NccOperationalTests(NccListenFixture fx) : IClassFixture<NccListenF
             {
                 await competing.Stream.WriteAsync(Message(KnownId, [44, 2]));
                 AssertAck(await ReadFrameAsync(competing.Stream, TimeSpan.FromSeconds(5)));
+                await ReadClockOfferAsync(competing);
                 Assert.Equal(new byte[] { 13 }, Decode(await ReadFrameAsync(competing.Stream, TimeSpan.FromSeconds(5))).Data);
             }
 
@@ -3576,6 +3610,7 @@ public class NccOperationalTests(NccListenFixture fx) : IClassFixture<NccListenF
     {
         await stream.WriteAsync(Message(KnownId, [44, 2]));
         AssertAck(await ReadFrameAsync(stream, TimeSpan.FromSeconds(5)));
+        await ReadClockOfferAsync(stream);
         var start = Decode(await ReadFrameAsync(stream, TimeSpan.FromSeconds(5)));
         Assert.Equal(new byte[] { 18 }, start.Data);
         await stream.WriteAsync(Control((byte)(NccControl.Ack | start.Control)));
@@ -3681,6 +3716,17 @@ public class NccOperationalTests(NccListenFixture fx) : IClassFixture<NccListenF
         return rows.EnumerateArray().Where(e =>
             (e.GetProperty("correlationId").GetString() ?? "") == correlation
             || (e.GetProperty("detailJson").GetString() ?? "").Contains(correlation, StringComparison.Ordinal)).ToList();
+    }
+
+    private static Task ReadClockOfferAsync(Link link) => ReadClockOfferAsync(link.Stream);
+
+    private static async Task ReadClockOfferAsync(NetworkStream stream)
+    {
+        var time = Decode(await ReadFrameAsync(stream, TimeSpan.FromSeconds(5)));
+        Assert.Equal(DlogTimeSyncWire.Response, time.Data[0]);
+        Assert.Equal(8, time.Data.Length);
+        Assert.NotNull(DlogTimeSyncWire.DecodeResponse(time.Data));
+        await stream.WriteAsync(Control((byte)(NccControl.Ack | time.Control)));
     }
 
     private async Task<Link> OpenAsync()

@@ -58,6 +58,7 @@ internal sealed class NccLinkProcessor(
     private Guid? _callUploadPhoneId;
     private NccWirePacket? _lastCallUploadEndRequest;
     private bool _timeSyncAwaitingAck;
+    private DownloadClockContinuation? _downloadClockContinuation;
     private DownloadBatch? _batch;
     private ScheduledTableDownload? _scheduledDownload;
     private TerminalIdentityCutoverItem? _identityCutover;
@@ -660,11 +661,28 @@ internal sealed class NccLinkProcessor(
             var ordinaryCraft = applicationType == TableDownloadRequestType && DlogTableRequestWire.IsOrdinaryCraftUpdate(packet.Data[1]);
             var continuation = callIn ? CallbackContinuation.CallIn : mandatoryFull ? CallbackContinuation.FullInstall :
                 ordinaryCraft ? CallbackContinuation.CraftUpdate : CallbackContinuation.Install;
+            var allowCutover = callIn || applicationType == TableDownloadRequestType &&
+                (packet.Data[1] & DlogTableRequestWire.CraftUpdate) != 0;
+            if (_callbackOffer == null && !_installStarted && _firmwareTables == null)
+            {
+                // Complete the clock exchange before selecting scheduled work.
+                // A repeated request retains the already offered frame and time.
+                if (_timeSyncAwaitingAck && _lastTimeSync is { } offered &&
+                    (offered.Data[0] == DlogTimeSyncWire.Response || (packet.Control & NccControl.ReTrans) != 0))
+                    await RetransmitMessageAsync(stream, offered);
+                else
+                {
+                    _downloadClockContinuation = new(packet.TerminalId.ToArray(), terminal,
+                        returned != null, returned?.DeliverAssignedTables == true, cashboxStatus,
+                        returned != null && completedEarlierDownload, callIn, mandatoryFull, allowCutover, ordinaryCraft, continuation);
+                    await SendTimeSyncAsync(stream, packet);
+                }
+                return;
+            }
             if (returned == null && await TryOfferCallbackAsync(stream, terminal.Id, packet.TerminalId, continuation, cashboxStatus: cashboxStatus))
                 return;
             await StartInstallAsync(stream, packet.TerminalId, terminal, callIn, returned?.DeliverAssignedTables == true, cashboxStatus,
-                mandatoryFull, allowCutover: callIn || applicationType == TableDownloadRequestType &&
-                    (packet.Data[1] & DlogTableRequestWire.CraftUpdate) != 0,
+                mandatoryFull, allowCutover: allowCutover,
                 distinctCallbackDialogue: returned != null && completedEarlierDownload, allowAutomaticChangedRecords: ordinaryCraft);
         }
     }
@@ -1151,6 +1169,21 @@ internal sealed class NccLinkProcessor(
                 if (timeSync.Data is [EndDataMessageType])
                 {
                     _timeSyncAwaitingAck = false;
+                    _downloadClockContinuation = null;
+                    return;
+                }
+
+                if (_downloadClockContinuation is { } download)
+                {
+                    _downloadClockContinuation = null;
+                    if (!download.CallbackReturned && await TryOfferCallbackAsync(stream, download.Terminal.Id,
+                            download.TerminalId, download.Continuation, cashboxStatus: download.CashboxStatus))
+                        return;
+                    await StartInstallAsync(stream, download.TerminalId, download.Terminal, callIn: download.CallIn,
+                        deliverAssignedTables: download.DeliverAssignedTables, cashboxStatus: download.CashboxStatus,
+                        mandatoryFull: download.MandatoryFull, allowCutover: download.AllowCutover,
+                        distinctCallbackDialogue: download.DistinctCallbackDialogue,
+                        allowAutomaticChangedRecords: download.AllowAutomaticChangedRecords);
                     return;
                 }
 
@@ -1278,6 +1311,10 @@ internal sealed class NccLinkProcessor(
     }
 
     private enum CallbackContinuation { TimeSync, CallIn, Install, FullInstall, ManagementReply, CraftUpdate }
+
+    private sealed record DownloadClockContinuation(byte[] TerminalId, Terminal Terminal, bool CallbackReturned,
+        bool DeliverAssignedTables, byte[]? CashboxStatus, bool DistinctCallbackDialogue, bool CallIn,
+        bool MandatoryFull, bool AllowCutover, bool AllowAutomaticChangedRecords, CallbackContinuation Continuation);
 
     private sealed record CallbackOffer(TerminalCallbackRequest Request, DateTime DueAtUtc, NccWirePacket Frame,
         CallbackContinuation Continuation, byte[]? CashboxStatus)
@@ -1725,6 +1762,7 @@ internal sealed class NccLinkProcessor(
     private async Task SendBatchAsync(NetworkStream stream, byte[] terminalId, Terminal terminal, DownloadBatch batch,
         byte[]? cashboxStatus, bool queuedByOperator = false)
     {
+        _timeSyncAwaitingAck = false;
         var items = await db.DownloadBatchItems
             .Include(i => i.TableVersion)!.ThenInclude(v => v!.TableDefinition)
             .Include(i => i.TableVersion)!.ThenInclude(v => v!.TablePayload)
@@ -1919,7 +1957,9 @@ internal sealed class NccLinkProcessor(
     {
         try
         {
-            await WriteMessageAsync(stream, terminalId, InstallEndPayload(cashboxStatus));
+            var end = await WriteMessageAsync(stream, terminalId, InstallEndPayload(cashboxStatus));
+            if (_timeSyncAwaitingAck)
+                _lastTimeSync = end;
         }
         catch (Exception ex)
         {

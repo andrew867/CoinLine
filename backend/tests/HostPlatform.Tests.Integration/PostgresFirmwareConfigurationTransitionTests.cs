@@ -869,6 +869,11 @@ public sealed class PostgresFirmwareConfigurationTransitionTests
                 using var ct = new CancellationTokenSource(TimeSpan.FromSeconds(60));
                 await tcp.ConnectAsync(IPAddress.Loopback, port, ct.Token); using var stream = tcp.GetStream();
                 await Send(stream, 0, requestData, ct.Token); Assert.NotEqual(0, (await Read(stream, ct.Token)).Control & NccControl.Ack);
+                if (requestData is [8] or [9] or [44, ..])
+                {
+                    var time = await Read(stream, ct.Token); Assert.Equal(20, time.Data[0]); Assert.Equal(8, time.Data.Length);
+                    await Send(stream, (byte)(NccControl.Ack | time.Control), [], ct.Token);
+                }
                 if (expected.Length > 0)
                 {
                     var header = await Read(stream, ct.Token); Assert.Equal(new byte[] { 18 }, header.Data);

@@ -6,6 +6,19 @@ from pathlib import Path
 import xml.etree.ElementTree as ET
 
 REQUIRED = {
+    'Installation_without_pending_tables_offers_time_before_end',
+    'Memory_recovery_without_pending_tables_offers_time_before_end',
+    'Craft_without_pending_tables_offers_time_before_end',
+    'Explicit_time_request_without_updates_offers_time_before_end',
+    'Installation_retries_retain_time_and_ignore_wrong_sequence_controls',
+    'New_install_call_in_callback_and_time_dialogues_offer_fresh_calendars',
+    'Ordinary_call_in_offers_current_time_before_end_of_data',
+    'Ordinary_callback_return_offers_current_time_before_end_of_data',
+    'Call_in_retries_retain_time_and_ignore_wrong_sequence_controls',
+    'Callback_return_retries_retain_time_and_ignore_wrong_sequence_controls',
+    'Call_in_starts_only_the_original_selected_schedule_after_time_ack',
+    'Callback_return_starts_only_the_original_selected_schedule_after_time_ack',
+    'Special_callback_retries_and_picks_up_assigned_tables_only_on_return',
     'Ordinary_craft_delivers_only_selected_MT35_call_in_settings',
     'Ordinary_craft_delivers_the_original_selected_batch',
     'Ordinary_craft_with_cashbox_flag_delivers_the_original_selected_batch',
@@ -20,6 +33,8 @@ REQUIRED = {
 
 
 def verify(path):
+    if path.stat().st_size > 20 * 1024 * 1024:
+        raise RuntimeError('The diagnostic result exceeds its 20MiB qualification bound')
     namespace = {'t': 'http://microsoft.com/schemas/VisualStudio/TeamTest/2010'}
     tree = ET.parse(path)
     counters = tree.find('.//t:Counters', namespace)
@@ -38,6 +53,11 @@ def verify(path):
         if len(matches) != 1:
             raise RuntimeError('Required DLA case must occur exactly once: ' + name)
         selected[name] = matches[0].attrib['outcome']
+    callback = 'Callback_return_after_completed_craft_download_uses_distinct_dialogue_on_the_same_socket'
+    callback_cases = [row for row in results if callback + '(' in row.attrib.get('testName', '')]
+    if len(callback_cases) != 2 or {row.attrib['testName'].split('codeOnly: ')[-1].rstrip(')') for row in callback_cases} != {'True', 'False'}:
+        raise RuntimeError('Both data and code callback continuation cases must execute exactly once')
+    selected[callback] = 'Both cases passed'
     return {'schema': 'coinline.dla-handler-results.v1', 'passed': len(results), 'failed': 0,
         'skipped': 0, 'requiredCases': selected, 'trxSha256': hashlib.sha256(path.read_bytes()).hexdigest()}
 
