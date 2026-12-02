@@ -2642,7 +2642,7 @@ public class NccOperationalTests(NccListenFixture fx) : IClassFixture<NccListenF
             await link.Stream.WriteAsync(Control((byte)(NccControl.Ack | header.Control)));
 
             var first = Decode(await ReadFrameAsync(link.Stream, TimeSpan.FromSeconds(5)));
-            Assert.Equal(1, first.Control);
+            Assert.Equal(NccControl.PacketId((byte)(header.Control + 1)), first.Control);
             Assert.Equal(payload[..NccConstants.MaxDataSize], first.Data);
             await link.Stream.WriteAsync(Control((byte)(NccControl.Nack | first.Control)));
             var retry = Decode(await ReadFrameAsync(link.Stream, TimeSpan.FromSeconds(5)));
@@ -2651,7 +2651,7 @@ public class NccOperationalTests(NccListenFixture fx) : IClassFixture<NccListenF
             await link.Stream.WriteAsync(Control((byte)(NccControl.Ack | first.Control)));
 
             var second = Decode(await ReadFrameAsync(link.Stream, TimeSpan.FromSeconds(5)));
-            Assert.Equal(2, second.Control);
+            Assert.Equal(NccControl.PacketId((byte)(first.Control + 1)), second.Control);
             Assert.Equal(payload[NccConstants.MaxDataSize..], second.Data);
             await link.Stream.WriteAsync(Control((byte)(NccControl.Ack | second.Control)));
             await Assert.ThrowsAnyAsync<OperationCanceledException>(() => ReadFrameAsync(link.Stream, TimeSpan.FromMilliseconds(500)));
@@ -2659,7 +2659,7 @@ public class NccOperationalTests(NccListenFixture fx) : IClassFixture<NccListenF
             AssertAck(await ReadFrameAsync(link.Stream, TimeSpan.FromSeconds(5)));
 
             var end = Decode(await ReadFrameAsync(link.Stream, TimeSpan.FromSeconds(5)));
-            Assert.Equal(3, end.Control);
+            Assert.Equal(NccControl.PacketId((byte)(second.Control + 1)), end.Control);
             Assert.Equal(new byte[] { 13 }, end.Data);
             await WaitNewBatchAsync(before, 1);
             await link.Stream.WriteAsync(Control((byte)(NccControl.Ack | NccControl.Clr | end.Control)));
@@ -3264,7 +3264,10 @@ public class NccOperationalTests(NccListenFixture fx) : IClassFixture<NccListenF
         {
             await link.Stream.WriteAsync(Message(Convert.FromHexString(wireId), bundle));
             AssertAck(await ReadFrameAsync(link.Stream, TimeSpan.FromSeconds(5)));
-            Assert.Equal(new byte[] { 13 }, Decode(await ReadFrameAsync(link.Stream, TimeSpan.FromSeconds(5))).Data);
+            await ReadClockOfferAsync(link);
+            var end = Decode(await ReadFrameAsync(link.Stream, TimeSpan.FromSeconds(5)));
+            Assert.Equal(new byte[] { 13 }, end.Data);
+            await link.Stream.WriteAsync(Control((byte)(NccControl.Ack | NccControl.Clr | end.Control)));
         }
         inventory = await fx.Client.GetFromJsonAsync<JsonElement>(endpoint, Json);
         Assert.Equal("0012345678", inventory.GetProperty("serialNumber").GetString());
