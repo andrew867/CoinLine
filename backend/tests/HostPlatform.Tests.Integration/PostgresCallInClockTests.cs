@@ -58,7 +58,15 @@ public sealed class PostgresCallInClockTests
     [PostgresIntegrationFact]
     public Task Callback_return_starts_only_the_original_selected_schedule_after_time_ack() => ClockBeforeEnd(9, retries: true, scheduled: true);
 
-    private static async Task ClockBeforeEnd(byte requestType, bool retries = false, bool scheduled = false, byte installReason = 0, bool freshAgain = false)
+    [PostgresIntegrationFact]
+    public Task Acknowledged_Craft_download_then_new_same_connection_call_in_gets_fresh_time() =>
+        ClockBeforeEnd(44, scheduled: true, installReason: 1, freshAgain: true, afterCompletedRequest: 8);
+
+    [PostgresIntegrationFact]
+    public Task Acknowledged_Craft_download_then_new_same_connection_callback_return_gets_fresh_time() =>
+        ClockBeforeEnd(44, scheduled: true, installReason: 1, freshAgain: true, afterCompletedRequest: 9);
+
+    private static async Task ClockBeforeEnd(byte requestType, bool retries = false, bool scheduled = false, byte installReason = 0, bool freshAgain = false, byte? afterCompletedRequest = null)
     {
         await using var ncc = new NccFactory();
         var key = Guid.NewGuid().ToString("N");
@@ -168,13 +176,27 @@ public sealed class PostgresCallInClockTests
         if (freshAgain)
         {
             ncc.Clock.Advance(TimeSpan.FromMinutes(2));
-            await stream.WriteAsync(Packet(2, request), deadline.Token);
+            var nextRequest = afterCompletedRequest is { } nextType ? new byte[] { nextType } : request;
+            var nextControl = afterCompletedRequest != null ? (byte)0 : (byte)2;
+            await stream.WriteAsync(Packet(nextControl, nextRequest), deadline.Token);
             Assert.NotEqual(0, (await Read()).Control & NccControl.Ack);
             var fresh = await Read();
             Assert.Equal(DlogTimeSyncWire.Response, fresh.Data[0]);
             var calendar = DlogTimeSyncWire.DecodeResponse(fresh.Data);
             Assert.NotNull(calendar);
             Assert.InRange(calendar.Value, offered.Value.AddMinutes(2), ncc.Clock.GetUtcNow().UtcDateTime);
+            if (afterCompletedRequest != null)
+            {
+                // The previous end was acknowledged; this is a new application request.
+                await stream.WriteAsync(Packet((byte)(NccControl.Ack | end.Control)), deadline.Token);
+                await Silence();
+                var wrong = NccControl.PacketId((byte)(fresh.Control + 1));
+                await stream.WriteAsync(Packet((byte)(NccControl.Nack | wrong)), deadline.Token);
+                await Silence();
+                await stream.WriteAsync(Packet((byte)(NccControl.ReTrans | nextControl), nextRequest), deadline.Token);
+                Assert.NotEqual(0, (await Read()).Control & NccControl.Ack);
+                SameOffer(await Read(), fresh);
+            }
             await stream.WriteAsync(Packet((byte)(NccControl.Ack | fresh.Control)), deadline.Token);
             var completed = await Read();
             Assert.Equal(new byte[] { 13 }, completed.Data);
