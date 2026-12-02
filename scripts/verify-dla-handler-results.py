@@ -6,6 +6,8 @@ from pathlib import Path
 import xml.etree.ElementTree as ET
 
 REQUIRED = {
+    'Acknowledged_Craft_download_then_new_same_connection_call_in_gets_fresh_time',
+    'Acknowledged_Craft_download_then_new_same_connection_callback_return_gets_fresh_time',
     'Installation_without_pending_tables_offers_time_before_end',
     'Memory_recovery_without_pending_tables_offers_time_before_end',
     'Craft_without_pending_tables_offers_time_before_end',

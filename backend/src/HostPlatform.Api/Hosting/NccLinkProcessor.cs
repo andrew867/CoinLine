@@ -663,7 +663,8 @@ internal sealed class NccLinkProcessor(
                 ordinaryCraft ? CallbackContinuation.CraftUpdate : CallbackContinuation.Install;
             var allowCutover = callIn || applicationType == TableDownloadRequestType &&
                 (packet.Data[1] & DlogTableRequestWire.CraftUpdate) != 0;
-            if (_callbackOffer == null && !_installStarted && _firmwareTables == null)
+            // Keep the completed delivery guard while giving a distinct call-in its own clock exchange.
+            if (_callbackOffer == null && (!_installStarted || callIn && completedEarlierDownload) && _firmwareTables == null)
             {
                 // Complete the clock exchange before selecting scheduled work.
                 // A repeated request retains the already offered frame and time.

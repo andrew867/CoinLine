@@ -22,3 +22,25 @@ jobs:
         run: python scripts/verify-seed-artifact-source.py
       - name: Verify source-stamped fresh apply, repeat, private receipts and detached login
         run: python scripts/verify-seed-artifact-execution.py
+      - name: Preserve the source-stamped API image for isolated qualification
+        shell: bash
+        run: |
+          mkdir -p artifacts/source-package
+          revision=$(git rev-parse HEAD)
+          image="coinline-seed-artifact-source:${revision:0:12}"
+          docker image inspect "$image" > artifacts/source-package/image-inspect.json
+          docker image save "$image" | gzip -1 > artifacts/source-package/api-image.tar.gz
+          python - <<'PY'
+          import hashlib,json,pathlib,subprocess
+          root=pathlib.Path('artifacts/source-package')
+          archive=root/'api-image.tar.gz'
+          with archive.open('rb') as stream: digest=hashlib.file_digest(stream,'sha256').hexdigest()
+          metadata={'schemaVersion':1,'sourceCommit':subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip(),'sourceTree':subprocess.check_output(['git','rev-parse','HEAD^{tree}'],text=True).strip(),'inventorySha256':hashlib.sha256(pathlib.Path('fixtures/seed-discovery/v1.lock.json').read_bytes()).hexdigest(),'archiveFile':archive.name,'archiveLength':archive.stat().st_size,'archiveSha256':digest,'format':'docker-image-archive','imageInspectionFile':'image-inspect.json'}
+          (root/'package.json').write_text(json.dumps(metadata,indent=2)+'\n')
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: source-stamped-api-package
+          path: artifacts/source-package/*
+          if-no-files-found: error
+          retention-days: 7
