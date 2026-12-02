@@ -152,7 +152,7 @@ public static class SeedContractService
             .Select(row => JsonSerializer.Deserialize<SeedExecutionReceipt>(((AuditEvent)row.Entity).DetailJson, SeedContractJson.Options)!)
             .OrderBy(row => row.RunId).ToArray();
         foreach (var receipt in receipts) SeedExecutionEvidence.Validate(receipt);
-        return new(1, ContractId, state.Bank, "bank-service alpha verified; native positive settlement remains PAY-01",
+        return new(1, ContractId, state.Bank, "Declared bank contract preserved; qualification is bound to the selected release profile",
             Producers, state.Rows.Select(row => new SeedMapping(row.LogicalId, row.Entity, row.RuntimeId)).ToArray(),
             payloads, drift.ToArray(), unowned, state.StarterProvenance)
             { GraphIdentityVersion = state.GraphIdentityVersion, ExecutionReceipts = receipts };
