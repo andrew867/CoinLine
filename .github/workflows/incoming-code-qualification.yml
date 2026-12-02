@@ -41,7 +41,10 @@ jobs:
       - name: Verify registered jobs and selected Craft downloads through real PostgreSQL and TCP
         env:
           COINLINE_POSTGRES_AUTH_TEST_CONNECTION: Host=127.0.0.1;Port=${{ job.services.postgres.ports[5432] }};Database=dlatest;Username=dlatest;Password=synthetic-dla-postgres-only
-        run: dotnet test backend/tests/HostPlatform.Tests.Integration/HostPlatform.Tests.Integration.csproj -c Release --filter "FullyQualifiedName~PostgresFirmwareConfigurationTransitionTests|FullyQualifiedName~PostgresDownloadPreparationTests" --logger "console;verbosity=normal" --logger "trx;LogFileName=dla-handler.trx" --results-directory artifacts/incoming-code-tests
+          Logging__LogLevel__Default: Warning
+          Logging__LogLevel__Microsoft.EntityFrameworkCore: Error
+          Logging__LogLevel__Microsoft.AspNetCore: Warning
+        run: dotnet test backend/tests/HostPlatform.Tests.Integration/HostPlatform.Tests.Integration.csproj -c Release --filter "FullyQualifiedName~PostgresFirmwareConfigurationTransitionTests|FullyQualifiedName~PostgresDownloadPreparationTests|FullyQualifiedName~PostgresCallInClockTests|FullyQualifiedName~PostgresAutomaticTableDownloadTests|FullyQualifiedName~NccOperationalTests" --logger "console;verbosity=normal" --logger "trx;LogFileName=dla-handler.trx" --results-directory artifacts/incoming-code-tests
       - name: Require explicit executed cutpoint and unchanged-path controls
         run: python scripts/verify-dla-handler-results.py artifacts/incoming-code-tests/dla-handler.trx
       - uses: actions/upload-artifact@v4

@@ -165,6 +165,8 @@ public sealed class PostgresAutomaticTableDownloadTests
                 await tcp.ConnectAsync(IPAddress.Loopback, port);
                 var stream = tcp.GetStream();
                 await Send(stream, 0, [44, reason]); AssertAck(await Read(stream));
+                var time = await Read(stream); Assert.Equal(20, time.Data[0]); Assert.Equal(8, time.Data.Length);
+                await Send(stream, (byte)(NccControl.Ack | time.Control));
                 var header = await Read(stream);
                 if (callbackOffer)
                 {

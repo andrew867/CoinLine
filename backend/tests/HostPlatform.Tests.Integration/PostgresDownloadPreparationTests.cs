@@ -505,6 +505,12 @@ public sealed class PostgresDownloadPreparationTests
         var stream = tcp.GetStream();
         await stream.WriteAsync(Packet(0, routineCallIn ? [8] : [44, craftReason]), deadline.Token);
         AssertAck(await Read());
+        if (!cashboxOnly)
+        {
+            var time = await Read();
+            Assert.Equal(20, time.Data[0]); Assert.Equal(8, time.Data.Length);
+            await stream.WriteAsync(Packet((byte)(NccControl.Ack | time.Control)), deadline.Token);
+        }
         var header = await Read();
         if (cashboxOnly)
         {
