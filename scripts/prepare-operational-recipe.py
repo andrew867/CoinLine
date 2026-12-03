@@ -82,7 +82,7 @@ def main():
     add('Site', 'site', {'Code': spec['site']['code'], 'Name': spec['site']['name']}, {'CustomerId': 'customer'})
     add('FirmwareVersion', 'firmware', {'Label': spec['firmware']['label'], 'BuildId': spec['firmware']['buildId'],
                                        'TableProfileId': spec['firmware']['tableProfileId'], 'Notes': 'Program artifact SHA256: ' + program})
-    assembled = datetime.now(timezone.utc).isoformat()
+    assembled = datetime.now(timezone.utc).isoformat().replace('+00:00', 'Z')
     add('TableSet', 'configuration', {'Name': spec['configurationName'], 'Status': 1, 'IsDefault': False,
                                      'PublishGeneration': 1, 'PublishedAtUtc': assembled},
         {'CustomerId': 'customer', 'TargetFirmwareVersionId': 'firmware'})

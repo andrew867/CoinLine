@@ -12,4 +12,6 @@ The API image includes the compiled assembler at `/app/tools/seed-recipe/HostPla
 
 Apply the resulting manifest to a fresh independent database through the existing seed command. Every added operational row then enters initial ownership capture together with the complete original graph. Existing complete inputs and inactive configurations remain present. Use the normal login and report commands to resolve the declared logical identities for the private runtime provider binding.
 
-Qualification requires the actual fresh import, normal owned NCC and supported bank activity, then repeat and restart under the existing drift policy. A compiler result does not establish those outcomes. The current draft has not been executed; source and runtime evidence must remain separately identified until those gates pass.
+Generated publication and assignment timestamps use the canonical UTC `Z` form.
+
+Qualification requires the actual fresh import, normal owned NCC and supported bank activity, then repeat and restart under the existing drift policy. A compiler result does not establish those outcomes. Record the exact source, package and observed runtime results in the release handoff.

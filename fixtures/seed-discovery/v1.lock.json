@@ -475,7 +475,7 @@
     {"path":"scripts/backup-postgres.sh","sha256":"a626b638385aa1700e88f0a29e006604679a702e9724079baeb84d3696f526a3","branches":0,"mutations":0,"calls":[],"methods":[]},
     {"path":"scripts/pack-graphical-starter.py","sha256":"ef342a629a1852bf08e820744cd99836a3914f1de3155ef63177611c9954f0b6","branches":0,"mutations":0,"calls":[],"methods":[]},
     {"path":"scripts/prepare-complete-seed.py","sha256":"10b1428dc9ab0612f4045cd4ad593e0270958a8bfbc8db4ea98f8bb03785b07a","branches":0,"mutations":0,"calls":[],"methods":[]},
-    {"path":"scripts/prepare-operational-recipe.py","sha256":"7570875b13136ac646158b74306497c4b4fdff42e82862f3e65886b809f59b3a","branches":0,"mutations":0,"calls":[],"methods":[]},
+    {"path":"scripts/prepare-operational-recipe.py","sha256":"dbb1f9c668385e88367b762b717a9849618d615a905c0201c18d7d361fa8e92b","branches":0,"mutations":0,"calls":[],"methods":[]},
     {"path":"scripts/restore-postgres.ps1","sha256":"0a70e9d102dafc0bce907f2fea66beb940941716c192c4fc42209f40fb272328","branches":0,"mutations":0,"calls":[],"methods":[]},
     {"path":"scripts/restore-postgres.sh","sha256":"02e14924b45b70b83c4ba001714e0d7ebfb4fa9aa13d4cec3e48d5127b4542ac","branches":0,"mutations":0,"calls":[],"methods":[]},
     {"path":"scripts/seed_bundle.py","sha256":"06a9536edef47d1ec55f7a08d3d2c4ae0d83456be66c26f5d846ba3e191b7d26","branches":0,"mutations":0,"calls":[],"methods":[]},
