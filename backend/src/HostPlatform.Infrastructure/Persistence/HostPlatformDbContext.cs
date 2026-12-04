@@ -564,6 +564,8 @@ public class HostPlatformDbContext : DbContext
             b.Property(j => j.CodeTransitionId).IsConcurrencyToken();
             b.Property(j => j.Status).IsConcurrencyToken();
             b.Property(j => j.IncomingAttemptLimit).HasDefaultValue(1);
+            b.Property(j => j.IncomingInterruptAfterPackets).HasDefaultValue(0);
+            b.Property(j => j.ApprovedSourceImageSha256Hex).HasMaxLength(64);
             b.Property(j => j.IncomingAttemptCount).IsConcurrencyToken();
             b.Property(j => j.IncomingRetryEligible).IsConcurrencyToken();
             b.HasIndex(j => new { j.TerminalId, j.Status });

@@ -375,13 +375,16 @@ public sealed class FirmwareJobOrchestrator(
     }
 
     public async Task ApproveJobAsync(Guid jobId, string rollbackNotes, CancellationToken ct, Guid? codeTransitionId = null,
-        int? maximumIncomingAttempts = null)
+        int? maximumIncomingAttempts = null, int? interruptAfterPackets = null)
     {
         var trimmed = rollbackNotes.Trim();
         if (trimmed.Length < 10)
             throw new InvalidOperationException("rollbackNotes required (min 10 chars) — backup / rollback intent.");
         if (maximumIncomingAttempts.HasValue && (!codeTransitionId.HasValue || maximumIncomingAttempts.Value is < 1 or > 10))
             throw new InvalidOperationException("Incoming attempt limit must be 1 to 10 and requires a scheduled code transition.");
+        if (interruptAfterPackets.HasValue && (!codeTransitionId.HasValue || interruptAfterPackets.Value < 1 ||
+            maximumIncomingAttempts is null or < 2))
+            throw new InvalidOperationException("A one-shot incoming interruption requires a scheduled transition and at least two attempts.");
 
         await using var transaction = codeTransitionId.HasValue && db.Database.IsRelational()
             ? await db.Database.BeginTransactionAsync(IsolationLevel.Serializable, ct) : null;
@@ -406,8 +409,11 @@ public sealed class FirmwareJobOrchestrator(
 
         if (codeTransitionId.HasValue)
         {
-            await BindCodeTransitionAsync(job, codeTransitionId.Value, ct);
+            await BindCodeTransitionAsync(job, codeTransitionId.Value, ct, interruptAfterPackets.HasValue, interruptAfterPackets ?? 0);
             job.IncomingAttemptLimit = maximumIncomingAttempts ?? 1;
+            job.IncomingInterruptAfterPackets = interruptAfterPackets ?? 0;
+            if (job.IncomingInterruptAfterPackets > 0 && job.ApprovedSourceImageSha256Hex == null)
+                throw new InvalidOperationException("Register sourceImageSha256 in package metadata before approving a recovery exercise.");
             if (directIncoming)
             {
                 // This is actual artifact and schedule validation, not a
@@ -455,12 +461,14 @@ public sealed class FirmwareJobOrchestrator(
 
         var http = httpAccessor.HttpContext;
         ApiAudit.Write(db, http, "firmware.job", "approve", $"FirmwareUpdateJob:{job.Id}",
-            new { job.ApprovedByOperatorId, job.CodeTransitionId, job.CodeScheduleId, job.IncomingAttemptLimit }, job.TerminalId);
+            new { job.ApprovedByOperatorId, job.CodeTransitionId, job.CodeScheduleId, job.IncomingAttemptLimit,
+                job.IncomingInterruptAfterPackets }, job.TerminalId);
         await SaveChangesWithRetryAsync(ct);
         if (transaction != null) await transaction.CommitAsync(ct);
     }
 
-    private async Task BindCodeTransitionAsync(FirmwareUpdateJob job, Guid transitionId, CancellationToken ct)
+    private async Task BindCodeTransitionAsync(FirmwareUpdateJob job, Guid transitionId, CancellationToken ct,
+        bool requireUniqueCompatibility, int interruptionPacket)
     {
         if (job.SimulationMode || !executionPolicy.AllowLiveFlashing || !_dlOpt.LiveDlaEnabled)
             throw new InvalidOperationException("Scheduled code delivery requires a live-capable job and enabled live execution policy.");
@@ -472,9 +480,10 @@ public sealed class FirmwareJobOrchestrator(
             ?? throw new InvalidOperationException("Choose a staged configuration transition belonging to this job's terminal.");
         if (package.TargetFirmwareVersionId != plan.TargetFirmwareVersionId)
             throw new InvalidOperationException("The package's registered target version does not match the staged configuration transition.");
-        if (!await db.FirmwareCompatibilityRules.AnyAsync(rule => rule.FirmwarePackageId == package.Id &&
+        var compatibility = await db.FirmwareCompatibilityRules.AsNoTracking().Where(rule => rule.FirmwarePackageId == package.Id &&
             rule.RequiredTerminalFirmwareVersionId == plan.SourceFirmwareVersionId &&
-            (rule.RequiredTargetSkuContains == null || rule.RequiredTargetSkuContains == ""), ct))
+            (rule.RequiredTargetSkuContains == null || rule.RequiredTargetSkuContains == "")).OrderBy(rule => rule.Id).Take(2).ToListAsync(ct);
+        if (compatibility.Count == 0 || requireUniqueCompatibility && compatibility.Count != 1)
             throw new InvalidOperationException("Register an explicit compatible source version for this package.");
         var (config, code) = await FirmwareConfigurationTransitionService.VerifyStagedConfiguration(db, plan, ct);
         var observation = await FirmwareConfigurationTransitionService.LatestObservation(db, plan.TerminalId, ct);
@@ -496,12 +505,32 @@ public sealed class FirmwareJobOrchestrator(
         var selected = CodeDownloadWire.SelectedBlocks(rawCode);
         if (selected.Length == 0 || selected.Any(block => block >= artifact.SizeBytes / CodeDownloadWire.CodeBlockBytes))
             throw new InvalidOperationException("The code schedule selects blocks outside the registered primary artifact or no blocks.");
+        var packetCount = DlaXmodemStreamSender.RequiredPacketCount(selected.Length *
+            (DlaCodeServerSession.DataHeaderSize + DlaCodeServerSession.LogicalBlockSize));
+        if (interruptionPacket > packetCount)
+            throw new InvalidOperationException($"The interruption packet must be within the selected transfer's {packetCount} data packets.");
         _ = await LoadLivePayloadAsync(job, ct);
 
         job.CodeTransitionId = plan.Id;
         job.CodeScheduleId = code.Schedule.Id;
         job.ApprovedArtifactSha256Hex = artifact.Sha256Hex.Trim().ToLowerInvariant();
         job.ApprovedArtifactSizeBytes = artifact.SizeBytes;
+        job.ApprovedCompatibilityRuleId = compatibility[0].Id;
+        job.ApprovedSourceImageSha256Hex = ReadSourceImageSha256(package.MetadataJson);
+    }
+
+    private static string? ReadSourceImageSha256(string metadataJson)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(metadataJson);
+            if (document.RootElement.ValueKind != JsonValueKind.Object ||
+                !document.RootElement.TryGetProperty("sourceImageSha256", out var property) || property.ValueKind != JsonValueKind.String)
+                return null;
+            var value = property.GetString()?.Trim().ToLowerInvariant();
+            return value is { Length: 64 } && value.All(Uri.IsHexDigit) ? value : null;
+        }
+        catch (JsonException) { return null; }
     }
 
     public async Task CancelJobAsync(Guid jobId, string? reason, CancellationToken ct)

@@ -129,6 +129,7 @@ builder.Services.AddSingleton<IDlXmodemTransportAdapter, DlXmodemTransportAdapte
 builder.Services.AddScoped<IFirmwareExecutionPolicy, FirmwareExecutionPolicy>();
 builder.Services.AddScoped<FirmwareJobOrchestrator>();
 builder.Services.AddScoped<IncomingCodeDeliveryService>();
+builder.Services.AddScoped<IncomingDlaRecoveryReportService>();
 builder.Services.AddSingleton<IncomingCodeServerState>();
 builder.Services.AddHostedService<IncomingCodeServer>();
 builder.Services.AddScoped<CapturedSessionReplayService>();
