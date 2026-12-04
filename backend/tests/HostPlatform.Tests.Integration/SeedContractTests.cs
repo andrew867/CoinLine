@@ -1,12 +1,18 @@
 using System.Text.Json;
+using System.Data.Common;
+using System.Diagnostics;
+using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using HostPlatform.Api.Security;
 using HostPlatform.Domain;
 using HostPlatform.Infrastructure;
 using HostPlatform.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.EntityFrameworkCore.Infrastructure;
 using Npgsql;
 
 namespace HostPlatform.Tests.Integration;
@@ -14,6 +20,51 @@ namespace HostPlatform.Tests.Integration;
 [Collection("PostgreSQL integration")]
 public sealed class SeedContractTests
 {
+    [Fact]
+    public async Task Export_payload_publication_is_complete_when_visible_and_preserves_existing_files_on_failure()
+    {
+        var root = Path.Combine(Path.GetTempPath(), "coinline-seed-publication", Guid.NewGuid().ToString("N"));
+        var bytes = new byte[8 * 1024 * 1024];
+        Random.Shared.NextBytes(bytes);
+        var hash = SeedContractFiles.Digest(bytes);
+        SeedContractManifest Package() => new()
+        {
+            Records = [new SeedEntityRecord { Entity = nameof(TablePayload), LogicalId = "publication/payload",
+                Values = new() { [nameof(TablePayload.RawContent)] = JsonSerializer.SerializeToElement(bytes) } }]
+        };
+        var payloads = Path.Combine(root, "payloads");
+        Directory.CreateDirectory(payloads);
+        var path = Path.Combine(payloads, hash + ".bin");
+        var exporting = Task.Run(() => SeedContractFiles.Export(root, Package()));
+        byte[]? visible = null;
+        while (!exporting.IsCompleted && visible == null)
+        {
+            if (File.Exists(path)) visible = File.ReadAllBytes(path);
+            else await Task.Yield();
+        }
+        await exporting;
+        visible ??= File.ReadAllBytes(path);
+        Assert.Equal(bytes, visible);
+        Assert.Empty(Directory.GetFiles(payloads, "*.pending"));
+        if (!OperatingSystem.IsWindows())
+            Assert.Equal(UnixFileMode.UserRead | UnixFileMode.UserWrite, File.GetUnixFileMode(path));
+        var reused = Path.Combine(root, "reuse");
+        Directory.CreateDirectory(Path.Combine(reused, "payloads"));
+        var existing = Path.Combine(reused, "payloads", hash + ".bin");
+        File.WriteAllBytes(existing, bytes);
+        var written = File.GetLastWriteTimeUtc(existing);
+        SeedContractFiles.Export(reused, Package());
+        Assert.Equal(written, File.GetLastWriteTimeUtc(existing));
+        Assert.Equal(bytes, File.ReadAllBytes(existing));
+        var refused = Path.Combine(root, "refused");
+        var obstruction = Path.Combine(refused, "payloads", hash + ".bin");
+        Directory.CreateDirectory(obstruction);
+        Assert.ThrowsAny<IOException>(() => SeedContractFiles.Export(refused, Package()));
+        Assert.True(Directory.Exists(obstruction));
+        Assert.False(File.Exists(Path.Combine(refused, "manifest.json")));
+        Assert.Empty(Directory.GetFiles(Path.Combine(refused, "payloads"), "*.pending"));
+    }
+
     [PostgresIntegrationFact]
     public async Task Export_refuses_existing_truncated_or_corrupt_digest_named_payloads_without_overwriting_them()
     {
@@ -88,8 +139,9 @@ public sealed class SeedContractTests
         var customer = manifest.Records.Single(row => row.Entity == nameof(Customer));
         var utc = customer.Values[nameof(Customer.CreatedAtUtc)].GetString()!;
         Assert.EndsWith("Z", utc);
-        var offset = utc[..^1] + "+00:00";
-        customer.Values[nameof(Customer.CreatedAtUtc)] = JsonSerializer.SerializeToElement(offset);
+        foreach (var invalid in new[] { utc[..^1] + "+00:00", utc[..^1], "not-a-timestamp", "2026-99-01T00:00:00Z" })
+        {
+        customer.Values[nameof(Customer.CreatedAtUtc)] = JsonSerializer.SerializeToElement(invalid);
         manifest.RecordsSha256 = SeedContractJson.Hash(manifest.Records);
         var path = Path.Combine(export, "manifest.json");
         var originalJson = SeedContractJson.Serialize(manifest);
@@ -97,19 +149,137 @@ public sealed class SeedContractTests
         var reloaded = SeedContractFiles.ReadManifest(export);
         var originalDigest = reloaded.RecordsSha256;
 
-        await using var target = await Harness.CreateAsync();
+        var commands = new ImportCommands();
+        await using var target = await Harness.CreateAsync(commands: commands);
+        commands.Clear();
         var error = await Record.ExceptionAsync(() => target.Apply(reloaded, export));
         Assert.True(error is InvalidOperationException,
             "Expected a clear canonical UTC input refusal before database writes. Actual: " + error);
         var validation = Assert.IsType<InvalidOperationException>(error);
         Assert.Contains("Customer.CreatedAtUtc", validation.Message);
         Assert.Contains("canonical UTC", validation.Message);
+        Assert.Empty(commands.Mutations);
         Assert.Empty(await SeedContractGraph.ReadAllAsync(target.Db, CancellationToken.None));
         Assert.Null(await SeedContractService.FindAsync(target.Db, CancellationToken.None));
         Assert.Equal(originalDigest, reloaded.RecordsSha256);
-        Assert.Equal(offset, reloaded.Records.Single(row => row.Entity == nameof(Customer))
+        Assert.Equal(invalid, reloaded.Records.Single(row => row.Entity == nameof(Customer))
             .Values[nameof(Customer.CreatedAtUtc)].GetString());
         Assert.Equal(originalJson, File.ReadAllText(path));
+        }
+
+        // Audit timestamps do not participate in the logical fingerprint. Repeat still validates their input.
+        customer.Values[nameof(Customer.CreatedAtUtc)] = JsonSerializer.SerializeToElement(utc);
+        manifest.RecordsSha256 = SeedContractJson.Hash(manifest.Records);
+        var repeatedCommands = new ImportCommands();
+        await using var installed = await Harness.CreateAsync(commands: repeatedCommands);
+        await installed.Apply(manifest, export);
+        customer.Values[nameof(Customer.CreatedAtUtc)] = JsonSerializer.SerializeToElement(utc[..^1] + "+00:00");
+        manifest.RecordsSha256 = SeedContractJson.Hash(manifest.Records);
+        repeatedCommands.Clear();
+        var repeatedError = await Assert.ThrowsAsync<InvalidOperationException>(() => installed.Apply(manifest, export));
+        Assert.Contains("Customer.CreatedAtUtc", repeatedError.Message);
+        Assert.Empty(repeatedCommands.Mutations);
+        Assert.Empty((await SeedContractService.ReportAsync(installed.Db)).Drift);
+    }
+
+    [PostgresIntegrationFact]
+    public async Task Seed_command_batches_are_bounded_in_one_transaction_and_a_late_failure_rolls_back_every_row()
+    {
+        await using var source = await Harness.CreateAsync();
+        await source.Apply(new());
+        var export = Path.Combine(source.Directory, "batch-export");
+        await SeedContractService.ExportAsync(source.Db, export);
+        var manifest = SeedContractFiles.ReadManifest(export);
+        var template = manifest.Records.Single(row => row.Entity == nameof(Customer));
+        for (var index = 0; index < 205; index++)
+        {
+            var row = JsonSerializer.Deserialize<SeedEntityRecord>(SeedContractJson.Serialize(template), SeedContractJson.Options)!;
+            row.LogicalId = "batch/customer/" + index;
+            row.Values[nameof(Customer.Code)] = JsonSerializer.SerializeToElement("BATCH" + index);
+            manifest.Records.Add(row);
+        }
+        manifest.RecordsSha256 = SeedContractJson.Hash(manifest.Records);
+        var commands = new ImportCommands();
+        await using var target = await Harness.CreateAsync(commands: commands, seedCommand: "apply");
+        Assert.Equal(100, target.Db.GetService<IDbContextOptions>().Extensions.OfType<RelationalOptionsExtension>().Single().MaxBatchSize);
+        Assert.Null(source.Db.GetService<IDbContextOptions>().Extensions.OfType<RelationalOptionsExtension>().Single().MaxBatchSize);
+        commands.Clear();
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => SeedContractService.ApplyAsync(target.Db, manifest, export,
+            _ => throw new InvalidOperationException("synthetic failure after imported rows were saved")));
+        Assert.Contains("after imported rows were saved", error.Message);
+        var inserts = commands.Mutations.Where(row => row.Inserts > 0).ToArray();
+        Assert.NotEmpty(inserts);
+        Assert.All(inserts, row => Assert.InRange(row.Inserts, 1, 100));
+        Assert.Contains(inserts, row => row.Inserts == 100);
+        Assert.Single(inserts.Select(row => row.Transaction).Distinct());
+        Assert.All(inserts, row => Assert.NotNull(row.Transaction));
+        Assert.True(inserts.Sum(row => row.Inserts) > 205);
+        target.Db.ChangeTracker.Clear();
+        Assert.Empty(await SeedContractGraph.ReadAllAsync(target.Db, CancellationToken.None));
+        Assert.Null(await SeedContractService.FindAsync(target.Db, CancellationToken.None));
+        commands.Clear();
+        await target.Apply(manifest, export);
+        Assert.Equal(206, await target.Db.Customers.CountAsync());
+        Assert.Empty((await SeedContractService.ReportAsync(target.Db)).Drift);
+        target.Db.ChangeTracker.Clear();
+        await target.Apply(manifest, export);
+        Assert.Empty((await SeedContractService.ReportAsync(target.Db)).Drift);
+        Console.WriteLine($"Seed import: {inserts.Length} INSERT commands, largest {inserts.Max(row => row.Inserts)}, one transaction, late rollback empty, subsequent apply and repeat passed.");
+    }
+
+    [PostgresIntegrationFact]
+    public async Task Competing_apply_commands_wait_for_the_import_lock_before_migrations_and_then_repeat_safely()
+    {
+        await using var target = await Harness.CreateAsync(initializeModel: false);
+        var input = Path.Combine(target.Directory, "input");
+        Directory.CreateDirectory(input);
+        File.WriteAllText(Path.Combine(input, "manifest.json"), SeedContractJson.Serialize(new SeedContractManifest()));
+        var applicationName = "seed-lock-" + Guid.NewGuid().ToString("N");
+        await using var first = CommandApp(target, input, Path.Combine(target.Directory, "receipts"), applicationName);
+        await using var second = CommandApp(target, input, Path.Combine(target.Directory, "receipts"), applicationName);
+        await using var blocker = await target.Control.BeginTransactionAsync();
+        await using (var command = new NpgsqlCommand("SELECT pg_advisory_xact_lock(764622613901)", target.Control, blocker))
+            await command.ExecuteNonQueryAsync();
+        using var cancellation = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        var firstApply = SeedContractCommand.RunAsync(first, cancellation.Token);
+        var secondApply = SeedContractCommand.RunAsync(second, cancellation.Token);
+        var waited = false;
+        string[] tablesWhileBlocked = [];
+        var completedWhileBlocked = false;
+        try
+        {
+            var watch = Stopwatch.StartNew();
+            while (watch.Elapsed < TimeSpan.FromSeconds(10))
+            {
+                await using (var refresh = new NpgsqlCommand("SELECT pg_stat_clear_snapshot()", target.Control, blocker))
+                    await refresh.ExecuteNonQueryAsync();
+                await using var command = new NpgsqlCommand("""
+                    SELECT count(*) FROM pg_locks l JOIN pg_stat_activity a ON a.pid=l.pid
+                    WHERE a.application_name=@application AND l.locktype='advisory' AND NOT l.granted
+                    """, target.Control, blocker);
+                command.Parameters.AddWithValue("application", applicationName);
+                if (Convert.ToInt64(await command.ExecuteScalarAsync()) == 2) { waited = true; break; }
+                await Task.Delay(25);
+            }
+            tablesWhileBlocked = await Tables(target, blocker);
+            completedWhileBlocked = firstApply.IsCompleted || secondApply.IsCompleted;
+        }
+        finally { await blocker.CommitAsync(); }
+        Assert.All(await Task.WhenAll(firstApply, secondApply), value => Assert.True(value));
+        Assert.True(waited, "Both actual command sessions must be observed waiting on the import advisory lock.");
+        Assert.Empty(tablesWhileBlocked);
+        Assert.False(completedWhileBlocked);
+        Assert.Contains(DatabaseBaseline.MigrationId, await target.Db.Database.GetAppliedMigrationsAsync());
+        var report = await SeedContractService.ReportAsync(target.Db);
+        Assert.Empty(report.Drift);
+        Assert.Empty(report.UnownedRows);
+        Assert.NotNull(await SeedContractService.FindAsync(target.Db, CancellationToken.None));
+        await using var check = new NpgsqlCommand("""
+            SELECT count(*) FROM pg_locks l JOIN pg_stat_activity a ON a.pid=l.pid
+            WHERE a.application_name=@application AND l.locktype='advisory'
+            """, target.Control);
+        check.Parameters.AddWithValue("application", applicationName);
+        Assert.Equal(0L, Convert.ToInt64(await check.ExecuteScalarAsync()));
     }
 
     [PostgresIntegrationFact]
@@ -346,20 +516,24 @@ public sealed class SeedContractTests
         Assert.Throws<InvalidOperationException>(() => SeedContractFiles.ReadBinary(Path.GetTempPath(), new("../outside",1,new string('a',64))));
     }
 
-    private static WebApplication CommandApp(Harness target, string input, string receipts)
+    private static WebApplication CommandApp(Harness target, string input, string receipts, string? applicationName = null)
     {
         var builder = WebApplication.CreateBuilder();
         builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["seed-command"] = "apply", ["seed-directory"] = input, ["seed-receipts"] = receipts
         });
-        builder.Services.AddDbContext<HostPlatformDbContext>(options => options.UseNpgsql(target.Db.Database.GetConnectionString()));
+        builder.Logging.ClearProviders();
+        var connection = new NpgsqlConnectionStringBuilder(target.Db.Database.GetConnectionString());
+        if (applicationName != null) connection.ApplicationName = applicationName;
+        builder.Services.AddDbContext<HostPlatformDbContext>(options => options.UseNpgsql(connection.ConnectionString,
+            postgres => SeedContractCommand.ConfigurePostgres(postgres, builder.Configuration["seed-command"])));
         return builder.Build();
     }
 
-    private static async Task<string[]> Tables(Harness target)
+    private static async Task<string[]> Tables(Harness target, NpgsqlTransaction? transaction = null)
     {
-        await using var command = new NpgsqlCommand("SELECT table_name FROM information_schema.tables WHERE table_schema=@schema ORDER BY table_name", target.Control);
+        await using var command = new NpgsqlCommand("SELECT table_name FROM information_schema.tables WHERE table_schema=@schema ORDER BY table_name", target.Control, transaction);
         command.Parameters.AddWithValue("schema", target.Schema);
         await using var reader = await command.ExecuteReaderAsync();
         var names = new List<string>();
@@ -374,13 +548,35 @@ public sealed class SeedContractTests
         foreach (var directory in System.IO.Directory.GetDirectories(source)) Copy(directory,Path.Combine(target,Path.GetFileName(directory)));
     }
 
+    internal sealed class ImportCommands : DbCommandInterceptor
+    {
+        public sealed record Mutation(int Inserts, Guid? Transaction);
+        public List<Mutation> Mutations { get; } = [];
+        public void Clear() => Mutations.Clear();
+        private void Observe(DbCommand command, CommandEventData data)
+        {
+            var inserts = Regex.Matches(command.CommandText, @"\bINSERT\s+INTO\b", RegexOptions.IgnoreCase).Count;
+            if (inserts > 0 || Regex.IsMatch(command.CommandText, @"\b(UPDATE|DELETE)\s+", RegexOptions.IgnoreCase))
+                Mutations.Add(new(inserts, data.Context?.Database.CurrentTransaction?.TransactionId));
+        }
+        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(DbCommand command,
+            CommandEventData eventData, InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
+        { Observe(command, eventData); return ValueTask.FromResult(result); }
+        public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(DbCommand command,
+            CommandEventData eventData, InterceptionResult<int> result, CancellationToken cancellationToken = default)
+        { Observe(command, eventData); return ValueTask.FromResult(result); }
+        public override ValueTask<InterceptionResult<object>> ScalarExecutingAsync(DbCommand command,
+            CommandEventData eventData, InterceptionResult<object> result, CancellationToken cancellationToken = default)
+        { Observe(command, eventData); return ValueTask.FromResult(result); }
+    }
+
     internal sealed class Harness : IAsyncDisposable
     {
         public required HostPlatformDbContext Db { get; init; }
         public required NpgsqlConnection Control { get; init; }
         public required string Schema { get; init; }
         public required string Directory { get; init; }
-        public static async Task<Harness> CreateAsync(bool initializeModel = true)
+        public static async Task<Harness> CreateAsync(bool initializeModel = true, ImportCommands? commands = null, string? seedCommand = null)
         {
             var cs = Environment.GetEnvironmentVariable(PostgresIntegrationFact.ConnectionVariable)!;
             var control = new NpgsqlConnection(cs);
@@ -388,7 +584,10 @@ public sealed class SeedContractTests
             var schema = "seed_contract_" + Guid.NewGuid().ToString("N");
             await using (var command = new NpgsqlCommand($"CREATE SCHEMA {schema}",control)) await command.ExecuteNonQueryAsync();
             var connection = new NpgsqlConnectionStringBuilder(cs) { SearchPath = schema };
-            var db = new HostPlatformDbContext(new DbContextOptionsBuilder<HostPlatformDbContext>().UseNpgsql(connection.ConnectionString).Options);
+            var options = new DbContextOptionsBuilder<HostPlatformDbContext>().UseNpgsql(connection.ConnectionString,
+                postgres => SeedContractCommand.ConfigurePostgres(postgres, seedCommand));
+            if (commands != null) options.AddInterceptors(commands);
+            var db = new HostPlatformDbContext(options.Options);
             if (initializeModel)
             {
                 await db.Database.OpenConnectionAsync();
