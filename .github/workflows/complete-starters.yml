@@ -1,0 +1,78 @@
+name: Complete starter recipe
+on:
+  pull_request:
+    paths: ["backend/**", "fixtures/**", "docker/**", "scripts/**", ".github/workflows/complete-starters.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  starter-postgres:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: starter
+          POSTGRES_PASSWORD: synthetic-starter-postgres-only
+          POSTGRES_DB: starter
+        ports: ["5432/tcp"]
+        options: --health-cmd "pg_isready -U starter -d starter" --health-interval 2s --health-timeout 3s --health-retries 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "9.0.x"
+      - name: Prepare every immutable input and verify unchanged repeat
+        run: |
+          python scripts/test_complete_seed.py
+          python scripts/prepare-complete-seed.py --output "$RUNNER_TEMP/complete-input"
+          python scripts/prepare-complete-seed.py --output "$RUNNER_TEMP/complete-input"
+      - name: Import the actual full recipe in real PostgreSQL
+        env:
+          COINLINE_POSTGRES_AUTH_TEST_CONNECTION: Host=127.0.0.1;Port=${{ job.services.postgres.ports[5432] }};Database=starter;Username=starter;Password=synthetic-starter-postgres-only
+          COINLINE_TEST_COMPLETE_SEED_INPUT: ${{ runner.temp }}/complete-input
+          COINLINE_TEST_DEMO_BUNDLE_DIR: ${{ runner.temp }}/complete-input/demo-bundle
+        run: dotnet test backend/tests/HostPlatform.Tests.Integration/HostPlatform.Tests.Integration.csproj -c Release --filter "FullyQualifiedName~SeedContractTests.Complete_|FullyQualifiedName~DemoConfigurationSeedTests.Locally_supplied_bundle" --logger "console;verbosity=normal"
+      - name: Preserve stored-value field and retained-bit semantics
+        run: dotnet test backend/tests/HostPlatform.Tests.Unit/HostPlatform.Tests.Unit.csproj -c Release --filter FullyQualifiedName~NativeTableStoredValueTests --logger "console;verbosity=normal"
+  detached-complete-recipe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      COMPOSE_PROJECT_NAME: coinline-starter-ci
+      COINLINE_OPERATOR_TOKEN_KEY: synthetic-starter-ci-independent-signing-key
+      COINLINE_SEED_DB_PASSWORD: synthetic-starter-ci-database
+      COINLINE_SEED_API_KEY: synthetic-starter-ci-private-api-key
+      COINLINE_SEED_RESTORE_SIGNING_KEY: synthetic-starter-restore-independent-signing-key
+    steps:
+      - uses: actions/checkout@v4
+      - name: Reproduce the real volume-boundary failure and verify same-volume recovery
+        run: docker compose -f docker/compose.seed-contract.yml -f docker/compose.seed-complete.yml run --rm --no-deps -e COINLINE_REQUIRE_SEPARATE_FILESYSTEM_TEST=1 --entrypoint python complete-input /repo/scripts/test_complete_seed.py
+      - name: Docker-only preparation, empty-volume startup and detached HTTP login
+        run: |
+          docker compose -f docker/compose.seed-contract.yml -f docker/compose.seed-complete.yml up -d --build
+          docker compose -f docker/compose.seed-contract.yml -f docker/compose.seed-complete.yml run --rm verifier --capture-session
+      - name: Restart the actual API and retain its prior session and complete graph
+        run: |
+          docker compose -f docker/compose.seed-contract.yml -f docker/compose.seed-complete.yml restart api
+          docker compose -f docker/compose.seed-contract.yml -f docker/compose.seed-complete.yml run --rm --no-deps seed --seed-command report --seed-directory /prepared/input --seed-receipts /var/coinline/payloads/seed/receipts
+          docker compose -f docker/compose.seed-contract.yml -f docker/compose.seed-complete.yml run --rm --no-deps --entrypoint python verifier /verify/verify-seed-restart.py
+      - name: Repeat actual recipe, export twice, restore independently and sign in
+        run: |
+          docker compose -f docker/compose.seed-contract.yml -f docker/compose.seed-complete.yml run --rm seed
+          docker compose -f docker/compose.seed-contract.yml -f docker/compose.seed-complete.yml run --rm seed --seed-command export --seed-directory /var/coinline/payloads/seed/export --seed-receipts /var/coinline/payloads/seed/receipts
+          docker compose -f docker/compose.seed-contract.yml -f docker/compose.seed-complete.yml run --rm seed --seed-command export --seed-directory /var/coinline/payloads/seed/export --seed-receipts /var/coinline/payloads/seed/receipts
+          docker compose -f docker/compose.seed-contract.yml -f docker/compose.seed-complete.yml --profile restore up -d restore-api
+          docker compose -f docker/compose.seed-contract.yml -f docker/compose.seed-complete.yml run --rm -e COINLINE_SEED_API_URL=http://restore-api:5006 -e COINLINE_SEED_RECEIPTS=/var/coinline/payloads/seed/restored verifier
+      - name: Login-only recovery with old credential and session denial
+        run: |
+          docker compose -f docker/compose.seed-contract.yml -f docker/compose.seed-complete.yml run --rm seed --seed-command reset-login --seed-directory /prepared/input --seed-receipts /var/coinline/payloads/seed/receipts --seed-reset-id f498ca67-3692-4650-8fa5-3176e49f4f2a
+          docker compose -f docker/compose.seed-contract.yml -f docker/compose.seed-complete.yml run --rm seed --seed-command reset-login --seed-directory /prepared/input --seed-receipts /var/coinline/payloads/seed/receipts --seed-reset-id f498ca67-3692-4650-8fa5-3176e49f4f2a
+          docker compose -f docker/compose.seed-contract.yml -f docker/compose.seed-complete.yml run --rm verifier --verify-reset
+      - name: Isolated startup diagnostics
+        if: failure()
+        run: docker compose -f docker/compose.seed-contract.yml -f docker/compose.seed-complete.yml --profile restore logs --no-color complete-input seed api restore-seed restore-api
+      - name: Stop only the isolated project, retaining its volumes
+        if: always()
+        run: docker compose -f docker/compose.seed-contract.yml -f docker/compose.seed-complete.yml --profile restore --profile verify down

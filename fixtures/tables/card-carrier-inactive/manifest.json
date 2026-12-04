@@ -1,0 +1,66 @@
+{
+  "schema_version": 2,
+  "purpose": "Inactive native editor templates. No automatic publication, assignment or activation.",
+  "entries": [
+    {
+      "message_type": 22,
+      "profile": "MTR 1.9 packed",
+      "record_length": 661,
+      "file": "mt022.bin",
+      "sha256": "66a63ed83e404f332c27b0c82ca7c322510621507265449c5582dc6544546059",
+      "origin": "Native editor draft template",
+      "import_status": "draft-only",
+      "install_eligible": false
+    },
+    {
+      "message_type": 23,
+      "profile": "MTR 1.9 packed",
+      "record_length": 678,
+      "file": "mt023.bin",
+      "sha256": "46381592a7fefeff6ebec1a85b858590545b0ce525f731b93386b9593bee14dc",
+      "origin": "Native editor draft template",
+      "import_status": "draft-only",
+      "install_eligible": false
+    },
+    {
+      "message_type": 93,
+      "profile": "MTR 1.9 packed",
+      "record_length": 225,
+      "file": "mt093-earlier.bin",
+      "sha256": "9b8606cff80589b3f7fffa5f86aa2479d8b18545bc52444f84a5aad642eb9bf8",
+      "origin": "Native editor draft template",
+      "import_status": "draft-only",
+      "install_eligible": false
+    },
+    {
+      "message_type": 93,
+      "profile": "Later packed profile",
+      "record_length": 225,
+      "file": "mt093-later.bin",
+      "sha256": "db00415b1ee7fb67193c54348294a11b9324a725e43da7027a455726442674d6",
+      "origin": "Native editor draft template",
+      "import_status": "draft-only",
+      "install_eligible": false
+    },
+    {
+      "message_type": 134,
+      "profile": "Later packed profile",
+      "record_length": 1153,
+      "file": "mt134.bin",
+      "sha256": "1be05243cf78a873a9851c6a3f64038c3ad94f2289d73e2c0160d00a5a8db345",
+      "origin": "Native editor draft template",
+      "import_status": "draft-only",
+      "install_eligible": false
+    },
+    {
+      "message_type": 135,
+      "profile": "Later packed profile",
+      "record_length": 1109,
+      "file": "mt135.bin",
+      "sha256": "6465988982c55b6c39729728a21ec45e13b977d417c8cd4f2d32f84ef7e78127",
+      "origin": "Native editor draft template",
+      "import_status": "draft-only",
+      "install_eligible": false
+    }
+  ]
+}

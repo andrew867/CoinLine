@@ -5,6 +5,25 @@ namespace HostPlatform.Tests.Unit;
 public sealed class NativeTableStoredValueTests
 {
     [Theory]
+    [InlineData(22, 661, NativeTableLayouts.MultiPay)]
+    [InlineData(134, 1153, NativeTableLayouts.Later)]
+    public void Manufacturer_upper_bits_round_trip_without_changing_the_low_code(int number, int length, string profile)
+    {
+        var raw = new byte[length]; raw[0] = (byte)number; raw[7] = 10; raw[26] = 0x28;
+        var layout = NativeTableLayouts.Find(number, raw, profile)!;
+        var fields = layout.Sections.SelectMany(section => section.Fields).ToDictionary(field => field.Key);
+        Assert.Equal("8", fields["card-0.manufacturer-0"].Read(raw));
+        Assert.Equal("true", fields["card-0.spare.manufacturer-0.bit5"].Read(raw));
+        Assert.Equal(raw, layout.Apply(raw, new Dictionary<string,string>()));
+        var changed = layout.Apply(raw, new Dictionary<string,string> { ["card-0.manufacturer-0"] = "9" });
+        var expected = raw.ToArray(); expected[26] = 0x29;
+        Assert.Equal(expected, changed);
+        changed = layout.Apply(raw, new Dictionary<string,string> { ["card-0.spare.manufacturer-0.bit5"] = "false" });
+        expected[26] = 8;
+        Assert.Equal(expected, changed);
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public void Ordinary_edits_and_blank_credential_fields_preserve_all_existing_opaque_bytes(bool later)

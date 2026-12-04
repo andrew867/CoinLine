@@ -121,8 +121,10 @@ public static partial class NativeTableLayouts
                 {
                     Help = later && index % 2 == 1 ? "Enabling this odd value code requires index 0 on the preceding even value code." : null
                 }),
-             .. Enumerable.Range(0, 5).Select(index => Bits($"{key}.manufacturer-{index}", $"Manufacturer code {index + 1}",
-                offset + CardDataOffset + 14 + index, 0x1F)),
+             .. Enumerable.Range(0, 5).SelectMany(index => new[]
+             {
+                 Bits($"{key}.manufacturer-{index}", $"Manufacturer code {index + 1}", offset + CardDataOffset + 14 + index, 0x1F)
+             }.Concat(SpareFlags($"{key}.spare.manufacturer-{index}", $"Manufacturer byte {index + 1}", offset + CardDataOffset + 14 + index, 0xE0))),
              .. (!later ? new[] { SpareByte($"{key}.spare.storedValue", "Stored-value spare byte", offset + CardDataOffset + 19) } : [])])
     ];
 }

@@ -65,7 +65,7 @@ def write_once(path, raw, scratch):
             raise ValueError("A competing input write differed; existing data was preserved.") from None
 
 
-def bundled_demo(repository, cache):
+def bundled_demo(repository, cache, staging_directory=None):
     directory = repository / "fixtures/seeds/bundles"
     descriptor = json.loads((directory / "expanded-demo-v2.json").read_text(encoding="utf-8"))
     if descriptor.get("schemaVersion") != 1 or descriptor.get("bundleId") != "coinline-demo-tables-v2-public.1":
@@ -84,7 +84,7 @@ def bundled_demo(repository, cache):
             for member in members
         ) or sum(member.file_size for member in members) > 32 * 1024 * 1024:
             raise ValueError("The archive has unsupported entries.")
-        scratch = cache.parent.with_name(cache.parent.name + ".pending-files")
+        scratch = staging_directory if staging_directory is not None else cache.parent.with_name(cache.parent.name + ".pending-files")
         if cache.exists():
             existing = files_in(cache)
             if not set(existing).issubset(names) or any(path.read_bytes() != archive.read(name) for name, path in existing.items()):
