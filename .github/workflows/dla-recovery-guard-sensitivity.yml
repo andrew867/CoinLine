@@ -1,6 +1,9 @@
 name: Recovery guard sensitivity
 on:
   workflow_dispatch:
+  push:
+    branches: [codex/dla-recovery-guard-sensitivity]
+    paths: [".github/workflows/dla-recovery-guard-sensitivity.yml", ".github/scripts/dla_recovery_guard_sensitivity.py"]
 permissions:
   contents: read
 jobs:
