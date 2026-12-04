@@ -188,7 +188,11 @@ public sealed class PostgresShadyBankAuthorizationTests
     public Task Historical_capture_claim_format_preserves_capture_without_granting_zero_charge_release() =>
         VerifyChargedCaptureAsync(legacyClaims: true);
 
-    private static async Task VerifyChargedCaptureAsync(bool legacyClaims)
+    [PostgresIntegrationFact]
+    public Task A_later_release_opt_in_does_not_repurpose_a_capture_only_authorization_claim() =>
+        VerifyChargedCaptureAsync(legacyClaims: false, enableReleaseAfterAuthorization: true);
+
+    private static async Task VerifyChargedCaptureAsync(bool legacyClaims, bool enableReleaseAfterAuthorization = false)
     {
         const string route = "3335550123";
         var key = Guid.NewGuid().ToString("N");
@@ -261,6 +265,9 @@ public sealed class PostgresShadyBankAuthorizationTests
                 claim.DetailJson = body.ToJsonString();
             }
             await db.SaveChangesAsync();
+        }
+        if (legacyClaims || enableReleaseAfterAuthorization)
+        {
             var current = host.Services.GetRequiredService<IOptions<CardPaymentOptions>>().Value.ShadyBankAuthorization;
             current.ReleaseZeroChargeCalls = true;
             current.Bindings.Single().AllowReleaseZeroChargeCalls = true;
