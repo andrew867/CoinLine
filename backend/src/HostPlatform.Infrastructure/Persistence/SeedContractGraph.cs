@@ -134,6 +134,40 @@ public static class SeedContractGraph
         return SeedContractJson.Hash(new { record.Entity, values, record.References });
     }
 
+    public static void ValidateUtcValues(HostPlatformDbContext db, SeedContractManifest manifest)
+    {
+        foreach (var record in manifest.Records)
+        {
+            var type = db.Model.GetEntityTypes().SingleOrDefault(t => t.ClrType.Name == record.Entity && !t.IsOwned());
+            if (type == null) throw new InvalidOperationException("Unreviewed seed entity type.");
+            foreach (var (name, value) in record.Values)
+            {
+                var property = type.FindProperty(name);
+                if (property != null && (Nullable.GetUnderlyingType(property.ClrType) ?? property.ClrType) == typeof(DateTime))
+                    DeserializeValue(record.Entity, property, value);
+            }
+        }
+    }
+
+    private static object? DeserializeValue(string entity, IProperty property, JsonElement value)
+    {
+        if ((Nullable.GetUnderlyingType(property.ClrType) ?? property.ClrType) != typeof(DateTime))
+            return value.Deserialize(property.ClrType);
+        const string requirement = "must be canonical UTC with a Z suffix; offsets and local or unspecified times are not accepted.";
+        try
+        {
+            var parsed = value.Deserialize(property.ClrType);
+            if (parsed == null && property.IsNullable) return null;
+            if (parsed is DateTime { Kind: DateTimeKind.Utc } && value.GetString()!.EndsWith("Z", StringComparison.Ordinal))
+                return parsed;
+        }
+        catch (JsonException error)
+        {
+            throw new InvalidOperationException($"Seed field {entity}.{property.Name} {requirement}", error);
+        }
+        throw new InvalidOperationException($"Seed field {entity}.{property.Name} {requirement}");
+    }
+
     public static async Task ImportAsync(HostPlatformDbContext db, SeedContractManifest manifest, string root, CancellationToken ct)
     {
         var entries = new Dictionary<string, object>(StringComparer.Ordinal);
@@ -150,7 +184,7 @@ public static class SeedContractGraph
                     (type.ClrType == typeof(OperatorAccount) && MutableLogin.Contains(name)) ||
                     (foreignKey && (value.ValueKind != JsonValueKind.Null || !property.IsNullable)))
                     throw new InvalidOperationException($"Seed field {record.Entity}.{name} must use its declared identity or reference.");
-                property.PropertyInfo.SetValue(entity, value.Deserialize(property.ClrType));
+                property.PropertyInfo.SetValue(entity, DeserializeValue(record.Entity, property, value));
             }
             foreach (var (name, binary) in record.Binaries)
             {
