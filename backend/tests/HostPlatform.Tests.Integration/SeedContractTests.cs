@@ -228,13 +228,14 @@ public sealed class SeedContractTests
         var export = Path.Combine(source.Directory, "batch-export");
         await SeedContractService.ExportAsync(source.Db, export);
         var manifest = SeedContractFiles.ReadManifest(export);
-        var template = manifest.Records.Single(row => row.Entity == nameof(Customer));
+        var template = await source.Db.Customers.SingleAsync();
+        var customerType = source.Db.Model.FindEntityType(typeof(Customer))!;
         for (var index = 0; index < 205; index++)
         {
-            var row = JsonSerializer.Deserialize<SeedEntityRecord>(SeedContractJson.Serialize(template), SeedContractJson.Options)!;
-            row.LogicalId = "batch/customer/" + index;
-            row.Values[nameof(Customer.Code)] = JsonSerializer.SerializeToElement("BATCH" + index);
-            manifest.Records.Add(row);
+            var customer = new Customer { Code = "BATCH" + index, Name = "Synthetic batch row",
+                CreatedAtUtc = template.CreatedAtUtc, UpdatedAtUtc = template.UpdatedAtUtc };
+            // Use the exporter's real identity derivation so repeat checks the same valid large graph.
+            manifest.Records.Add(SeedContractGraph.Capture([new(customerType, customer)]).Single().Record);
         }
         manifest.RecordsSha256 = SeedContractJson.Hash(manifest.Records);
         var commands = new ImportCommands();
