@@ -40,6 +40,7 @@ public static class SeedContractService
         var provenance = starters?.Provenance ?? manifest.StarterProvenance;
         await using var transaction = await db.Database.BeginTransactionAsync(ct);
         await db.Database.ExecuteSqlRawAsync("SELECT pg_advisory_xact_lock(764622613901)", ct);
+        SeedContractGraph.ValidateUtcValues(db, manifest);
         var installed = await FindAsync(db, ct);
         if (installed != null)
         {

@@ -198,7 +198,8 @@ else if (builder.Environment.IsEnvironment("Testing"))
     builder.Services.AddDbContext<HostPlatformDbContext>(o => o.UseInMemoryDatabase(testDatabaseName));
 }
 else
-    builder.Services.AddDbContext<HostPlatformDbContext>(o => o.UseNpgsql(cs));
+    builder.Services.AddDbContext<HostPlatformDbContext>(o => o.UseNpgsql(cs,
+        postgres => SeedContractCommand.ConfigurePostgres(postgres, builder.Configuration["seed-command"])));
 
 var app = builder.Build();
 

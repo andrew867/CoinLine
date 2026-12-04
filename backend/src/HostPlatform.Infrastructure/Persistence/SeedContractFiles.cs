@@ -81,16 +81,28 @@ public static class SeedContractFiles
                 var bytes = record.Values[name].GetBytesFromBase64();
                 var hash = Digest(bytes);
                 var path = Path.Combine(payloadDirectory, hash + ".bin");
+                var binary = new SeedBinary("payloads/" + hash + ".bin", bytes.Length, hash);
                 if (!File.Exists(path))
                 {
-                    // Open with restricted permissions from creation, including on a shared host.
+                    // Publish a complete private file by a same-directory rename, never by writing its final name.
+                    var temporary = path + "." + Guid.NewGuid().ToString("N") + ".pending";
                     var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write };
                     if (!OperatingSystem.IsWindows()) options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
-                    using var stream = new FileStream(path, options);
-                    stream.Write(bytes); stream.Flush(true);
+                    try
+                    {
+                        using (var stream = new FileStream(temporary, options)) { stream.Write(bytes); stream.Flush(true); }
+                        try { File.Move(temporary, path); }
+                        catch (IOException) when (File.Exists(path))
+                        {
+                            // A concurrent publisher must have produced the exact declared bytes too.
+                            ReadBinary(directory, binary);
+                        }
+                    }
+                    finally { if (File.Exists(temporary)) File.Delete(temporary); }
                 }
+                ReadBinary(directory, binary);
                 record.Values.Remove(name);
-                record.Binaries.Add(name, new("payloads/" + hash + ".bin", bytes.Length, hash));
+                record.Binaries.Add(name, binary);
             }
         }
         manifest.RecordsSha256 = SeedContractJson.Hash(manifest.Records);
