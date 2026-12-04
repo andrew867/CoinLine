@@ -34,6 +34,206 @@ public sealed class PostgresDownloadPreparationTests
         => await SelectedTypesFlow(routineCallIn: false, craftReason: 0x81);
 
     [PostgresIntegrationFact]
+    public async Task Ordinary_craft_leaves_a_code_only_schedule_for_its_separate_call_in()
+    {
+        await using var ncc = new NccFactory();
+        var key = Guid.NewGuid().ToString("N");
+        await using var host = Factory(ncc, key);
+        using var client = host.CreateClient();
+        var fixture = await Seed(host.Services);
+        var phone = fixture.Phones[0];
+        var template = Assert.Single(NativeTableLayouts.DraftTemplates(94));
+        var code = NativeTableLayouts.CreateDraftTemplate(template);
+        code = CodeDownloadWire.Disable(code);
+        var definition = new TableDefinition { TableNumber = 94, Name = "Fixture code parameters" };
+        var set = new TableSet { Name = "Separate code-only fixture" };
+        set.Versions.Add(new TableVersion { TableDefinition = definition, EmbeddedPayload = code, TableRevision = 1,
+            PayloadSha256Hex = TablePayloadHasher.Sha256Hex(code) });
+        TableDistributionService.MarkPublished(set, ncc.Clock.GetUtcNow().UtcDateTime);
+        var schedule = new ScheduledTableDownload { TerminalId = phone.Id, TableSet = set, AvailableAtUtc = ncc.Clock.GetUtcNow().UtcDateTime };
+        await using (var scope = host.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<HostPlatformDbContext>(); db.Add(schedule); await db.SaveChangesAsync();
+        }
+        var assigned = TableDistributionService.SelectDataDownloadRecords(fixture.First.Versions.ToArray(),
+            fixture.First.Versions.Select(row => row.TableDefinition!.TableNumber).ToArray());
+        await Transfer(ncc.Port, phone.TerminalIdHex, assigned.Select(TableDistributionService.GetEffectivePayload).ToArray());
+        await using (var scope = host.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<HostPlatformDbContext>();
+            var untouched = await db.ScheduledTableDownloads.AsNoTracking().SingleAsync(row => row.Id == schedule.Id);
+            Assert.Null(untouched.NccSessionId); Assert.Null(untouched.StartedAtUtc); Assert.Null(untouched.CompletedAtUtc);
+            Assert.Null(untouched.CancelledAtUtc);
+            Assert.False(await db.DownloadBatches.AnyAsync(row => row.ScheduleId == schedule.Id && row.NccSessionId != null));
+            var assignedBatch = await db.DownloadBatches.AsNoTracking().SingleAsync(row => row.TerminalId == phone.Id && row.ScheduleId == null);
+            await WaitForBatch(host.Services, assignedBatch.Id);
+        }
+        await Transfer(ncc.Port, phone.TerminalIdHex, [code], routineCallIn: true);
+        await WaitForSchedule(host.Services, schedule.Id);
+    }
+
+    [PostgresIntegrationFact]
+    public async Task A_second_ordinary_session_cannot_take_a_selected_batch_from_its_live_owner()
+    {
+        await using var ncc = new NccFactory();
+        var key = Guid.NewGuid().ToString("N");
+        await using var host = Factory(ncc, key);
+        using var client = host.CreateClient(); client.DefaultRequestHeaders.Add("X-API-Key", key);
+        var fixture = await Seed(host.Services, selectedFixture: true);
+        await SignIn(client, fixture.Username, fixture.Password);
+        var phone = fixture.Phones[0];
+        var preview = await Preview(client, [phone.Id], records: [29]);
+        using var prepared = await Confirm(client, [phone.Id], preview, records: [29]); prepared.EnsureSuccessStatusCode();
+        var batchId = (await prepared.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("downloads")[0].GetProperty("batchId").GetGuid();
+        var claimed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var records = TableDistributionService.SelectDataDownloadRecords(fixture.First.Versions.ToArray(), [29]);
+        var owner = Transfer(ncc.Port, phone.TerminalIdHex, records.Select(TableDistributionService.GetEffectivePayload).ToArray(),
+            beforeHeaderAck: async () => { claimed.SetResult(); await release.Task.WaitAsync(TimeSpan.FromSeconds(10)); });
+        Guid ownerSession;
+        try
+        {
+            await claimed.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            await using (var scope = host.Services.CreateAsyncScope())
+            {
+                var db = scope.ServiceProvider.GetRequiredService<HostPlatformDbContext>();
+                var running = await db.DownloadBatches.AsNoTracking().Include(row => row.NccSession).SingleAsync(row => row.Id == batchId);
+                Assert.Equal(DownloadBatchStatus.Running, running.Status);
+                ownerSession = running.NccSessionId!.Value; Assert.Equal(NccSessionStatus.Active, running.NccSession!.Status);
+            }
+            await Transfer(ncc.Port, phone.TerminalIdHex, [], endOnly: true);
+            await using (var scope = host.Services.CreateAsyncScope())
+            {
+                var db = scope.ServiceProvider.GetRequiredService<HostPlatformDbContext>();
+                var stillOwned = await db.DownloadBatches.AsNoTracking().Include(row => row.Items).SingleAsync(row => row.Id == batchId);
+                Assert.Equal(ownerSession, stillOwned.NccSessionId); Assert.Equal(DownloadBatchStatus.Running, stillOwned.Status);
+                Assert.All(stillOwned.Items, row => Assert.False(row.Succeeded));
+                Assert.Equal(1, await db.DownloadBatches.CountAsync(row => row.TerminalId == phone.Id));
+            }
+        }
+        finally { release.TrySetResult(); await owner; }
+        var completed = await WaitForBatch(host.Services, batchId);
+        Assert.Equal(ownerSession, completed.NccSessionId);
+    }
+
+    [PostgresIntegrationFact]
+    public async Task An_unreadable_selected_schedule_is_cancelled_without_false_delivery()
+    {
+        await using var ncc = new NccFactory();
+        var key = Guid.NewGuid().ToString("N");
+        await using var host = Factory(ncc, key);
+        using var client = host.CreateClient(); client.DefaultRequestHeaders.Add("X-API-Key", key);
+        var fixture = await Seed(host.Services, selectedFixture: true);
+        await SignIn(client, fixture.Username, fixture.Password);
+        var phone = fixture.Phones[0];
+        var preview = await Preview(client, [phone.Id], records: [29]);
+        using var prepared = await Confirm(client, [phone.Id], preview, records: [29]); prepared.EnsureSuccessStatusCode();
+        var scheduleId = (await prepared.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("downloads")[0].GetProperty("scheduleId").GetGuid();
+        await using (var scope = host.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<HostPlatformDbContext>();
+            var selected = await db.TableVersions.SingleAsync(row => row.Id == fixture.First.Versions.First(row => row.TableDefinition!.TableNumber == 29).Id);
+            selected.EmbeddedPayload = []; await db.SaveChangesAsync();
+        }
+        await Transfer(ncc.Port, phone.TerminalIdHex, [], endOnly: true);
+        await using (var scope = host.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<HostPlatformDbContext>();
+            var schedule = await db.ScheduledTableDownloads.AsNoTracking().Include(row => row.LastBatch)!.ThenInclude(row => row!.Items).SingleAsync(row => row.Id == scheduleId);
+            Assert.NotNull(schedule.CancelledAtUtc); Assert.False(string.IsNullOrWhiteSpace(schedule.CancellationReason));
+            Assert.Null(schedule.CompletedAtUtc); Assert.Null(schedule.NccSessionId);
+            Assert.Equal(DownloadBatchStatus.Cancelled, schedule.LastBatch!.Status);
+            Assert.All(schedule.LastBatch.Items, row => Assert.False(row.Succeeded));
+        }
+    }
+
+    [PostgresIntegrationFact]
+    public async Task An_acknowledged_callback_offer_continues_into_the_original_selected_batch()
+    {
+        await using var ncc = new NccFactory();
+        var key = Guid.NewGuid().ToString("N");
+        await using var host = Factory(ncc, key);
+        using var client = host.CreateClient(); client.DefaultRequestHeaders.Add("X-API-Key", key);
+        var fixture = await Seed(host.Services, selectedFixture: true);
+        await SignIn(client, fixture.Username, fixture.Password);
+        var phone = fixture.Phones[0];
+        var preview = await Preview(client, [phone.Id], records: [29]);
+        using var prepared = await Confirm(client, [phone.Id], preview, records: [29]); prepared.EnsureSuccessStatusCode();
+        var batchId = (await prepared.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("downloads")[0].GetProperty("batchId").GetGuid();
+        var callback = new TerminalCallbackRequest { TerminalId = phone.Id, RequestedAtUtc = ncc.Clock.GetUtcNow().UtcDateTime,
+            DueAtUtc = ncc.Clock.GetUtcNow().AddHours(1).UtcDateTime };
+        await using (var scope = host.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<HostPlatformDbContext>(); db.Add(callback); await db.SaveChangesAsync();
+        }
+        var selected = TableDistributionService.SelectDataDownloadRecords(fixture.First.Versions.ToArray(), [29]);
+        await Transfer(ncc.Port, phone.TerminalIdHex, selected.Select(TableDistributionService.GetEffectivePayload).ToArray(), callbackOffer: true);
+        var completed = await WaitForBatch(host.Services, batchId);
+        await using var finalScope = host.Services.CreateAsyncScope();
+        var finalDb = finalScope.ServiceProvider.GetRequiredService<HostPlatformDbContext>();
+        var actual = await finalDb.TerminalCallbackRequests.AsNoTracking().SingleAsync(row => row.Id == callback.Id);
+        Assert.NotNull(actual.AcknowledgedAtUtc); Assert.Equal(completed.NccSessionId, actual.AcknowledgedSessionId);
+        Assert.Equal(1, await finalDb.DownloadBatches.CountAsync(row => row.TerminalId == phone.Id));
+    }
+
+    [PostgresIntegrationFact]
+    public async Task A_selected_schedule_precedes_automatic_changes_then_the_next_refresh_delivers_the_change()
+    {
+        await using var ncc = new NccFactory();
+        var key = Guid.NewGuid().ToString("N");
+        await using var host = Factory(ncc, key);
+        using var client = host.CreateClient(); client.DefaultRequestHeaders.Add("X-API-Key", key);
+        var fixture = await Seed(host.Services, selectedFixture: true);
+        await SignIn(client, fixture.Username, fixture.Password);
+        var phone = fixture.Phones[0];
+        var original = TableDistributionService.SelectDataDownloadRecords(fixture.First.Versions.ToArray(), [29, 50, 32]);
+        await Transfer(ncc.Port, phone.TerminalIdHex, original.Select(TableDistributionService.GetEffectivePayload).ToArray(), craftReason: 0x86);
+        await using (var scope = host.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<HostPlatformDbContext>();
+            var baseline = await db.DownloadBatches.AsNoTracking().SingleAsync(row => row.TerminalId == phone.Id);
+            await WaitForBatch(host.Services, baseline.Id);
+        }
+        var preview = await Preview(client, [phone.Id], records: [29]);
+        using var prepared = await Confirm(client, [phone.Id], preview, records: [29]); prepared.EnsureSuccessStatusCode();
+        var batchId = (await prepared.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("downloads")[0].GetProperty("batchId").GetGuid();
+        var changed = new TableSet { Name = "Changed assigned fixture", CustomerId = fixture.First.CustomerId };
+        foreach (var version in fixture.First.Versions)
+        {
+            var bytes = TableDistributionService.GetEffectivePayload(version).ToArray();
+            if (version.TableDefinition!.TableNumber == 50) bytes[1] ^= 1;
+            changed.Versions.Add(new TableVersion { TableDefinitionId = version.TableDefinitionId, TableDefinition = version.TableDefinition,
+                DependsOnTableDefinitionId = version.DependsOnTableDefinitionId, EmbeddedPayload = bytes, TableRevision = 1,
+                SortOrder = version.SortOrder, PayloadSha256Hex = TablePayloadHasher.Sha256Hex(bytes) });
+        }
+        TableDistributionService.MarkPublished(changed, ncc.Clock.GetUtcNow().UtcDateTime);
+        await using (var scope = host.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<HostPlatformDbContext>();
+            // Reuse existing definitions rather than inserting the detached fixture graph again.
+            foreach (var version in changed.Versions) version.TableDefinition = null;
+            db.Add(changed);
+            var assignment = await db.TerminalTableAssignments.SingleAsync(row => row.TerminalId == phone.Id);
+            assignment.TableSetId = changed.Id; assignment.Version++; await db.SaveChangesAsync();
+        }
+        var selected = TableDistributionService.SelectDataDownloadRecords(fixture.First.Versions.ToArray(), [29]);
+        await Transfer(ncc.Port, phone.TerminalIdHex, selected.Select(TableDistributionService.GetEffectivePayload).ToArray());
+        var completed = await WaitForBatch(host.Services, batchId);
+        Assert.Equal(selected.Select(row => row.Id), completed.Items.OrderBy(row => row.StepIndex).Select(row => row.TableVersionId));
+        var coin = changed.Versions.Single(row => row.TableDefinitionId == fixture.First.Versions.Single(v => v.TableDefinition!.TableNumber == 50).TableDefinitionId);
+        await Transfer(ncc.Port, phone.TerminalIdHex, [coin.EmbeddedPayload]);
+        await using var finalScope = host.Services.CreateAsyncScope();
+        var finalDb = finalScope.ServiceProvider.GetRequiredService<HostPlatformDbContext>();
+        var automatic = await finalDb.DownloadBatches.AsNoTracking().Include(row => row.Items)
+            .SingleAsync(row => row.TerminalId == phone.Id && row.TableSetId == changed.Id);
+        automatic = await WaitForBatch(host.Services, automatic.Id);
+        Assert.Equal(coin.Id, Assert.Single(automatic.Items).TableVersionId);
+        Assert.Equal(DownloadScope.Partial, automatic.Scope);
+        Assert.False(await finalDb.AuditEvents.AnyAsync(row => row.TerminalSessionId == completed.NccSessionId.ToString() && row.Action == "automatic_download_selection"));
+        Assert.True(await finalDb.AuditEvents.AnyAsync(row => row.TerminalSessionId == automatic.NccSessionId.ToString() && row.Action == "automatic_download_selection"));
+    }
+
+    [PostgresIntegrationFact]
     public async Task Install_memory_loss_and_unknown_reasons_do_not_claim_a_selected_schedule()
     {
         foreach (var reason in new byte[] { 0x82, 0x84, 0x86, 0x00, 0x80, 0x41 })
@@ -450,7 +650,7 @@ public sealed class PostgresDownloadPreparationTests
         client.PostAsJsonAsync(Preparation, new { terminalIds = ids, availableAtUtc = ready, recordNumbers = records, previewToken = preview.GetProperty("previewToken").GetString() });
 
     private static async Task Transfer(int port, string wireId, IReadOnlyList<byte[]> expected, bool routineCallIn = false, byte craftReason = 0x01,
-        bool cashboxOnly = false)
+        bool cashboxOnly = false, bool endOnly = false, bool callbackOffer = false, Func<Task>? beforeHeaderAck = null)
     {
         using var tcp = new TcpClient();
         using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
@@ -460,7 +660,13 @@ public sealed class PostgresDownloadPreparationTests
         await stream.WriteAsync(Packet(0, routineCallIn ? [8] : [44, craftReason]), deadline.Token);
         AssertAck(await Read());
         var header = await Read();
-        if (cashboxOnly)
+        if (callbackOffer)
+        {
+            Assert.Equal(19, header.Data[0]);
+            await stream.WriteAsync(Packet((byte)(NccControl.Ack | header.Control)), deadline.Token);
+            header = await Read();
+        }
+        if (cashboxOnly || endOnly)
         {
             Assert.Empty(expected);
             Assert.Equal(new byte[] { 13 }, header.Data);
@@ -468,6 +674,7 @@ public sealed class PostgresDownloadPreparationTests
             return;
         }
         Assert.Equal(new byte[] { 18 }, header.Data);
+        if (beforeHeaderAck != null) await beforeHeaderAck();
         await stream.WriteAsync(Packet((byte)(NccControl.Ack | header.Control)), deadline.Token);
         byte id = 1;
         foreach (var record in expected)
@@ -498,5 +705,31 @@ public sealed class PostgresDownloadPreparationTests
             Assert.True(decoded.Success);
             return decoded.Packet!;
         }
+    }
+
+    private static async Task<DownloadBatch> WaitForBatch(IServiceProvider services, Guid id)
+    {
+        for (var attempt = 0; attempt < 60; attempt++)
+        {
+            await using var scope = services.CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService<HostPlatformDbContext>();
+            var batch = await db.DownloadBatches.AsNoTracking().Include(row => row.Items).Include(row => row.NccSession).SingleAsync(row => row.Id == id);
+            if (batch.Status == DownloadBatchStatus.Completed && batch.Items.All(row => row.Succeeded) && batch.NccSession?.EndedAtUtc != null) return batch;
+            await Task.Delay(100);
+        }
+        throw new TimeoutException("The original batch did not retain its completed application acknowledgements.");
+    }
+
+    private static async Task WaitForSchedule(IServiceProvider services, Guid id)
+    {
+        for (var attempt = 0; attempt < 60; attempt++)
+        {
+            await using var scope = services.CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService<HostPlatformDbContext>();
+            var schedule = await db.ScheduledTableDownloads.AsNoTracking().SingleAsync(row => row.Id == id);
+            if (schedule.CompletedAtUtc != null) return;
+            await Task.Delay(100);
+        }
+        throw new TimeoutException("The separate code-only schedule was not completed on routine call-in.");
     }
 }
