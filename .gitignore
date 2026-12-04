@@ -3,6 +3,8 @@
 **/obj/
 **/node_modules/
 **/dist/
+**/__pycache__/
+/build-local/
 
 # .NET / tooling
 backend/.tools/

@@ -1,0 +1,65 @@
+name: Seed contract
+on:
+  pull_request:
+    paths: ["backend/**", "fixtures/seeds/**", "docker/**", "scripts/verify-seed-contract.py", ".github/workflows/seed-contract.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  graph-postgres:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: seedtest
+          POSTGRES_PASSWORD: synthetic-seed-postgres-only
+          POSTGRES_DB: seedtest
+        ports: ["5432/tcp"]
+        options: --health-cmd "pg_isready -U seedtest -d seedtest" --health-interval 2s --health-timeout 3s --health-retries 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "9.0.x"
+      - name: Verify seed ownership and binary export against real PostgreSQL
+        env:
+          COINLINE_POSTGRES_AUTH_TEST_CONNECTION: Host=127.0.0.1;Port=${{ job.services.postgres.ports[5432] }};Database=seedtest;Username=seedtest;Password=synthetic-seed-postgres-only
+        run: dotnet test backend/tests/HostPlatform.Tests.Integration/HostPlatform.Tests.Integration.csproj -c Release --filter FullyQualifiedName~SeedContractTests --logger "console;verbosity=normal"
+  detached-compose:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      COMPOSE_PROJECT_NAME: coinline-seed-ci
+      COINLINE_OPERATOR_TOKEN_KEY: synthetic-seed-ci-independent-signing-key
+      COINLINE_SEED_DB_PASSWORD: synthetic-seed-ci-database
+      COINLINE_SEED_API_KEY: synthetic-seed-ci-private-api-key
+      COINLINE_SEED_RESTORE_SIGNING_KEY: synthetic-restore-ci-independent-signing-key
+    steps:
+      - uses: actions/checkout@v4
+      - name: Empty-volume detached startup and real login
+        run: |
+          docker compose -f docker/compose.seed-contract.yml up -d --build
+          docker compose -f docker/compose.seed-contract.yml run --rm verifier --capture-session
+      - name: Repeat apply, export, and verify unchanged ownership
+        run: |
+          docker compose -f docker/compose.seed-contract.yml run --rm seed
+          docker compose -f docker/compose.seed-contract.yml run --rm seed --seed-command export --seed-directory /var/coinline/payloads/seed/export --seed-receipts /var/coinline/payloads/seed/receipts
+          docker compose -f docker/compose.seed-contract.yml run --rm seed --seed-command export --seed-directory /var/coinline/payloads/seed/export --seed-receipts /var/coinline/payloads/seed/receipts
+          docker compose -f docker/compose.seed-contract.yml run --rm verifier
+      - name: Restore exported graph into another empty database and sign in
+        run: |
+          docker compose -f docker/compose.seed-contract.yml --profile restore up -d restore-api
+          docker compose -f docker/compose.seed-contract.yml run --rm -e COINLINE_SEED_API_URL=http://restore-api:5006 -e COINLINE_SEED_RECEIPTS=/var/coinline/payloads/seed/restored verifier
+      - name: Explicit login recovery revokes old credentials and sessions
+        run: |
+          docker compose -f docker/compose.seed-contract.yml run --rm seed --seed-command reset-login --seed-directory /seed-input --seed-receipts /var/coinline/payloads/seed/receipts --seed-reset-id 25e15844-f161-4ecb-94ad-822af38743ca
+          docker compose -f docker/compose.seed-contract.yml run --rm seed --seed-command reset-login --seed-directory /seed-input --seed-receipts /var/coinline/payloads/seed/receipts --seed-reset-id 25e15844-f161-4ecb-94ad-822af38743ca
+          docker compose -f docker/compose.seed-contract.yml run --rm verifier --verify-reset
+      - name: Seed startup diagnostics
+        if: failure()
+        run: docker compose -f docker/compose.seed-contract.yml --profile restore logs --no-color seed api restore-seed restore-api
+      - name: Stop only the isolated acceptance project
+        if: always()
+        run: docker compose -f docker/compose.seed-contract.yml --profile verify --profile restore down

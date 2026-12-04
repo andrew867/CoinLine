@@ -222,6 +222,10 @@ if (swaggerEnabled)
 
 app.MapControllers();
 
+// Console seed commands finish before any listener or background service starts.
+if (await SeedContractCommand.RunAsync(app))
+    return;
+
 var readyChecks = new HealthCheckOptions
 {
     Predicate = check => check.Tags.Contains("ready")

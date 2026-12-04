@@ -1,0 +1,69 @@
+name: Complete demo bundle
+on:
+  pull_request:
+    paths: ["backend/**", "fixtures/seeds/**", "docker/**", "scripts/**", ".github/workflows/demo-bundle.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  preserved-postgres:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: bundle
+          POSTGRES_PASSWORD: synthetic-bundle-postgres-only
+          POSTGRES_DB: bundle
+        ports: ["5432/tcp"]
+        options: --health-cmd "pg_isready -U bundle -d bundle" --health-interval 2s --health-timeout 3s --health-retries 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "9.0.x"
+      - name: Verify archive, every delivered file, and repeat extraction
+        run: |
+          python scripts/test_seed_bundle.py
+          python scripts/seed_bundle.py --output "$RUNNER_TEMP/bundle-input"
+          python scripts/seed_bundle.py --output "$RUNNER_TEMP/bundle-input"
+      - name: Preserve all native inputs and draft states in real PostgreSQL
+        env:
+          COINLINE_POSTGRES_AUTH_TEST_CONNECTION: Host=127.0.0.1;Port=${{ job.services.postgres.ports[5432] }};Database=bundle;Username=bundle;Password=synthetic-bundle-postgres-only
+          COINLINE_TEST_BUNDLE_SEED_INPUT: ${{ runner.temp }}/bundle-input
+          COINLINE_TEST_DEMO_BUNDLE_DIR: ${{ runner.temp }}/bundle-input/demo-bundle
+        run: dotnet test backend/tests/HostPlatform.Tests.Integration/HostPlatform.Tests.Integration.csproj -c Release --filter "FullyQualifiedName~CompleteDemoBundleTests|FullyQualifiedName~DemoConfigurationSeedTests.Locally_supplied_bundle" --logger "console;verbosity=normal"
+  detached-complete-input:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      COMPOSE_PROJECT_NAME: coinline-bundle-ci
+      COINLINE_OPERATOR_TOKEN_KEY: synthetic-bundle-ci-independent-signing-key
+      COINLINE_SEED_DB_PASSWORD: synthetic-bundle-ci-database
+      COINLINE_SEED_API_KEY: synthetic-bundle-ci-private-api-key
+      COINLINE_SEED_RESTORE_SIGNING_KEY: synthetic-bundle-restore-independent-signing-key
+    steps:
+      - uses: actions/checkout@v4
+      - name: Docker-contained input preparation and detached startup
+        run: |
+          docker compose -f docker/compose.seed-contract.yml -f docker/compose.seed-bundle.yml up -d --build
+          docker compose -f docker/compose.seed-contract.yml -f docker/compose.seed-bundle.yml run --rm verifier --capture-session
+      - name: Repeat actual seed, export twice, restore independently and sign in
+        run: |
+          docker compose -f docker/compose.seed-contract.yml -f docker/compose.seed-bundle.yml run --rm seed
+          docker compose -f docker/compose.seed-contract.yml -f docker/compose.seed-bundle.yml run --rm seed --seed-command export --seed-directory /var/coinline/payloads/seed/export --seed-receipts /var/coinline/payloads/seed/receipts
+          docker compose -f docker/compose.seed-contract.yml -f docker/compose.seed-bundle.yml run --rm seed --seed-command export --seed-directory /var/coinline/payloads/seed/export --seed-receipts /var/coinline/payloads/seed/receipts
+          docker compose -f docker/compose.seed-contract.yml -f docker/compose.seed-bundle.yml --profile restore up -d restore-api
+          docker compose -f docker/compose.seed-contract.yml -f docker/compose.seed-bundle.yml run --rm -e COINLINE_SEED_API_URL=http://restore-api:5006 -e COINLINE_SEED_RECEIPTS=/var/coinline/payloads/seed/restored verifier
+      - name: Reconcile only the declared login and reject its old credential and session
+        run: |
+          docker compose -f docker/compose.seed-contract.yml -f docker/compose.seed-bundle.yml run --rm seed --seed-command reset-login --seed-directory /prepared/input --seed-receipts /var/coinline/payloads/seed/receipts --seed-reset-id 2ba8f692-19dc-4645-9e56-a5419a040a17
+          docker compose -f docker/compose.seed-contract.yml -f docker/compose.seed-bundle.yml run --rm seed --seed-command reset-login --seed-directory /prepared/input --seed-receipts /var/coinline/payloads/seed/receipts --seed-reset-id 2ba8f692-19dc-4645-9e56-a5419a040a17
+          docker compose -f docker/compose.seed-contract.yml -f docker/compose.seed-bundle.yml run --rm verifier --verify-reset
+      - name: Isolated startup diagnostics
+        if: failure()
+        run: docker compose -f docker/compose.seed-contract.yml -f docker/compose.seed-bundle.yml --profile restore logs --no-color bundle-input seed api restore-seed restore-api
+      - name: Stop only the isolated project, retaining its volumes
+        if: always()
+        run: docker compose -f docker/compose.seed-contract.yml -f docker/compose.seed-bundle.yml --profile restore --profile verify down
