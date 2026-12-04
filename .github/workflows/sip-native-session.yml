@@ -28,7 +28,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: andrew867/CoinLine-emu
-          ref: b2939f033247654a8817f8ad5257701ad408e69b
+          ref: b56e00723ec76caf783bf7c6f61a22c29b271aea
           path: native-peer
           persist-credentials: false
       - uses: actions/setup-dotnet@v4
@@ -38,9 +38,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh run download 47430520453 --repo andrew867/CoinLine-emu --name coinline-linux-x64 --dir native-package
+          gh run download 47437797012 --repo andrew867/CoinLine-emu --name coinline-linux-x64 --dir native-package
           python3 backend-source/.github/scripts/extract_packaged_modem.py \
-            --archive native-package/CoinLine-Emulator-OEM-Linux-x64-20261204T214022.437242Z.tar.gz \
+            --archive native-package/CoinLine-Emulator-OEM-Linux-x64-20261204T222622.427702Z.tar.gz \
             --source native-peer --output matched-adapter
       - name: Acquire and identify the actual modem executable
         run: |

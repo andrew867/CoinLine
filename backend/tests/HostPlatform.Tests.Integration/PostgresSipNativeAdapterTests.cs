@@ -19,14 +19,14 @@ namespace HostPlatform.Tests.Integration;
 [Collection("PostgreSQL integration")]
 public sealed class PostgresSipNativeAdapterTests
 {
-    private const string PeerHead = "b2939f033247654a8817f8ad5257701ad408e69b";
+    private const string PeerHead = "b56e00723ec76caf783bf7c6f61a22c29b271aea";
     private static readonly IReadOnlyDictionary<string, string> PeerModules = new Dictionary<string, string>
     {
         ["modem_bridge.py"] = "fc3d9d331e7a00247d9d22e286dfdefb6a3d3af30e773153ac8ac5f64a8310ef",
-        ["modem_minimodem.py"] = "21d7d0d34648784f65fb0823642c5d64c75aaa22122f94d3e2c2f3067eb2dd9b",
+        ["modem_minimodem.py"] = "6d738194c10c5599f26d21ba02aa44c2775634273f68a0815e99361b20e35061",
         ["modem_protocol.py"] = "50e8ad8d12193db6bae8be8acd1ccc2a6162c9af511c09f4ba5219b6d7cebb0c",
         ["modem_serial.py"] = "36fe75b05188dd9ebb164f678fd703bda32bce7357bf7463f1e12ec6abcb1718",
-        ["modem_sip.py"] = "c89184d3cfd0486fad322ac7f99808221e575a03f7a222815eb8063ce772f9a0",
+        ["modem_sip.py"] = "7faabd1799acfbf3d8fff5ef9f68180192365051e8d59c9373b08e115f07bcab",
         ["modem_environment.py"] = "4886c535dc6c6841a67c3ee2c5b753591888cfaf72fb39e7a82be0170a4351f8",
         ["serial_ports.py"] = "d49e9c4ae7f40532d7211f449d13e68fe268e14e62584171721ffaaf9ae3f39b"
     };
@@ -42,9 +42,9 @@ public sealed class PostgresSipNativeAdapterTests
         Assert.True(File.Exists(packageOriginPath), "Requires the exact portable archive extraction receipt.");
         using var packageOrigin = JsonDocument.Parse(await File.ReadAllBytesAsync(packageOriginPath!));
         Assert.Equal(PeerHead, packageOrigin.RootElement.GetProperty("sourceHead").GetString());
-        Assert.Equal("c77b588cce411df889231331aa8e46a6d9f84361991ae302fb467c852b8b1fa9",
+        Assert.Equal("a101e0898d8e4fb10abb5621e66b21c4b0a7499c62b60804c0bdc1060f95b9df",
             packageOrigin.RootElement.GetProperty("archiveSha256").GetString());
-        Assert.Equal(18783206, packageOrigin.RootElement.GetProperty("archiveLength").GetInt32());
+        Assert.Equal(18783489, packageOrigin.RootElement.GetProperty("archiveLength").GetInt32());
         var actualModules = new List<object>();
         foreach (var (name, expectedSha256) in PeerModules)
         {

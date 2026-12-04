@@ -6,9 +6,9 @@ import subprocess
 import tarfile
 from pathlib import Path
 
-SOURCE_HEAD = "b2939f033247654a8817f8ad5257701ad408e69b"
-ARCHIVE_SHA256 = "c77b588cce411df889231331aa8e46a6d9f84361991ae302fb467c852b8b1fa9"
-ARCHIVE_BYTES = 18783206
+SOURCE_HEAD = "b56e00723ec76caf783bf7c6f61a22c29b271aea"
+ARCHIVE_SHA256 = "a101e0898d8e4fb10abb5621e66b21c4b0a7499c62b60804c0bdc1060f95b9df"
+ARCHIVE_BYTES = 18783489
 MODULES = (
     "modem_bridge.py", "modem_minimodem.py", "modem_protocol.py", "modem_serial.py",
     "modem_sip.py", "modem_environment.py", "serial_ports.py",
@@ -50,7 +50,7 @@ def main():
             stream.write(data)
         evidence.append({"name": name, "length": len(data), "sha256": hashlib.sha256(data).hexdigest()})
     report = {"sourceHead": SOURCE_HEAD, "archiveSha256": digest, "archiveLength": ARCHIVE_BYTES,
-              "packageRun": 47430520453, "artifactId": 15894355077, "modules": evidence,
+              "packageRun": 47437797012, "artifactId": 15897595553, "modules": evidence,
               "role": "Only these seven packaged Python modules are selected; native application and launcher are not executed."}
     (args.output / "package-origin.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(report))
