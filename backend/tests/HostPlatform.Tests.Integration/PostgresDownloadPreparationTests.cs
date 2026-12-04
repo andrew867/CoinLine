@@ -44,7 +44,8 @@ public sealed class PostgresDownloadPreparationTests
         var phone = fixture.Phones[0];
         var template = Assert.Single(NativeTableLayouts.DraftTemplates(94));
         var code = NativeTableLayouts.CreateDraftTemplate(template);
-        code = CodeDownloadWire.Disable(code);
+        Assert.False(CodeDownloadWire.IsEnabled(code));
+        Assert.Null(CodeDownloadWire.DeliveryIssue(code, ncc.Clock.GetUtcNow().UtcDateTime));
         var definition = new TableDefinition { TableNumber = 94, Name = "Fixture code parameters" };
         var set = new TableSet { Name = "Separate code-only fixture" };
         set.Versions.Add(new TableVersion { TableDefinition = definition, EmbeddedPayload = code, TableRevision = 1,
@@ -132,7 +133,8 @@ public sealed class PostgresDownloadPreparationTests
         await using (var scope = host.Services.CreateAsyncScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<HostPlatformDbContext>();
-            var selected = await db.TableVersions.SingleAsync(row => row.Id == fixture.First.Versions.First(row => row.TableDefinition!.TableNumber == 29).Id);
+            var selectedId = fixture.First.Versions.First(row => row.TableDefinition!.TableNumber == 29).Id;
+            var selected = await db.TableVersions.SingleAsync(row => row.Id == selectedId);
             selected.EmbeddedPayload = []; await db.SaveChangesAsync();
         }
         await Transfer(ncc.Port, phone.TerminalIdHex, [], endOnly: true);
@@ -186,25 +188,54 @@ public sealed class PostgresDownloadPreparationTests
         var fixture = await Seed(host.Services, selectedFixture: true);
         await SignIn(client, fixture.Username, fixture.Password);
         var phone = fixture.Phones[0];
-        var original = TableDistributionService.SelectDataDownloadRecords(fixture.First.Versions.ToArray(), [29, 50, 32]);
+        var firmware = new FirmwareVersion { Label = "Synthetic precedence model", TableProfileId = FirmwareTableProfiles.LaterMultiPay180 };
+        await using (var scope = host.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<HostPlatformDbContext>();
+            var unregistered = await AcknowledgedTableChanges.SelectAsync(db, phone, fixture.First.Id, null, CancellationToken.None);
+            Assert.Equal("unregistered_firmware", unregistered.Reason);
+            Console.WriteLine("Original generic fixture selection reason: " + unregistered.Reason);
+        }
+        var source = new TableSet { Name = "Qualified precedence source", CustomerId = fixture.First.CustomerId, TargetFirmwareVersion = firmware };
+        foreach (var (number, length) in new[] { (26, 72), (30, 68), (50, 105) })
+        {
+            var definition = new TableDefinition { TableNumber = number, Name = $"Synthetic precedence MT{number}" };
+            var bytes = new byte[length]; bytes[0] = (byte)number; bytes[^1] = 1;
+            source.Versions.Add(CarrierSchedulerSpareFixture.Version(definition, bytes, number));
+        }
+        source.Versions.Single(row => row.TableDefinition!.TableNumber == 30).DependsOnTableDefinitionId =
+            source.Versions.Single(row => row.TableDefinition!.TableNumber == 26).TableDefinitionId;
+        TableDistributionService.MarkPublished(source, ncc.Clock.GetUtcNow().UtcDateTime);
+        await using (var scope = host.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<HostPlatformDbContext>(); db.Add(source);
+            var trackedPhone = await db.Terminals.SingleAsync(row => row.Id == phone.Id); trackedPhone.FirmwareVersionId = firmware.Id;
+            var assignment = await db.TerminalTableAssignments.SingleAsync(row => row.TerminalId == phone.Id);
+            assignment.TableSetId = source.Id; assignment.Version++; await db.SaveChangesAsync();
+            var qualified = await AcknowledgedTableChanges.SelectAsync(db, trackedPhone, source.Id, null, CancellationToken.None);
+            Assert.Equal("no_acknowledged_full_batch", qualified.Reason);
+        }
+        var original = TableDistributionService.SelectDataDownloadRecords(source.Versions.ToArray(), [26, 30, 50]);
         await Transfer(ncc.Port, phone.TerminalIdHex, original.Select(TableDistributionService.GetEffectivePayload).ToArray(), craftReason: 0x86);
+        Guid baselineId;
         await using (var scope = host.Services.CreateAsyncScope())
         {
             var db = scope.ServiceProvider.GetRequiredService<HostPlatformDbContext>();
             var baseline = await db.DownloadBatches.AsNoTracking().SingleAsync(row => row.TerminalId == phone.Id);
+            baselineId = baseline.Id;
             await WaitForBatch(host.Services, baseline.Id);
         }
-        var preview = await Preview(client, [phone.Id], records: [29]);
-        using var prepared = await Confirm(client, [phone.Id], preview, records: [29]); prepared.EnsureSuccessStatusCode();
+        var preview = await Preview(client, [phone.Id], records: [30]);
+        using var prepared = await Confirm(client, [phone.Id], preview, records: [30]); prepared.EnsureSuccessStatusCode();
         var batchId = (await prepared.Content.ReadFromJsonAsync<JsonElement>()).GetProperty("downloads")[0].GetProperty("batchId").GetGuid();
-        var changed = new TableSet { Name = "Changed assigned fixture", CustomerId = fixture.First.CustomerId };
-        foreach (var version in fixture.First.Versions)
+        var changed = new TableSet { Name = "Changed assigned fixture", CustomerId = source.CustomerId, TargetFirmwareVersionId = firmware.Id };
+        foreach (var version in source.Versions)
         {
             var bytes = TableDistributionService.GetEffectivePayload(version).ToArray();
-            if (version.TableDefinition!.TableNumber == 50) bytes[1] ^= 1;
+            if (version.TableDefinition!.TableNumber == 50) bytes[^1] = 2;
             changed.Versions.Add(new TableVersion { TableDefinitionId = version.TableDefinitionId, TableDefinition = version.TableDefinition,
                 DependsOnTableDefinitionId = version.DependsOnTableDefinitionId, EmbeddedPayload = bytes, TableRevision = 1,
-                SortOrder = version.SortOrder, PayloadSha256Hex = TablePayloadHasher.Sha256Hex(bytes) });
+                SortOrder = version.SortOrder, ValidationPassed = version.ValidationPassed, PayloadSha256Hex = TablePayloadHasher.Sha256Hex(bytes) });
         }
         TableDistributionService.MarkPublished(changed, ncc.Clock.GetUtcNow().UtcDateTime);
         await using (var scope = host.Services.CreateAsyncScope())
@@ -216,11 +247,22 @@ public sealed class PostgresDownloadPreparationTests
             var assignment = await db.TerminalTableAssignments.SingleAsync(row => row.TerminalId == phone.Id);
             assignment.TableSetId = changed.Id; assignment.Version++; await db.SaveChangesAsync();
         }
-        var selected = TableDistributionService.SelectDataDownloadRecords(fixture.First.Versions.ToArray(), [29]);
+        var selected = TableDistributionService.SelectDataDownloadRecords(source.Versions.ToArray(), [30]);
         await Transfer(ncc.Port, phone.TerminalIdHex, selected.Select(TableDistributionService.GetEffectivePayload).ToArray());
         var completed = await WaitForBatch(host.Services, batchId);
         Assert.Equal(selected.Select(row => row.Id), completed.Items.OrderBy(row => row.StepIndex).Select(row => row.TableVersionId));
-        var coin = changed.Versions.Single(row => row.TableDefinitionId == fixture.First.Versions.Single(v => v.TableDefinition!.TableNumber == 50).TableDefinitionId);
+        await using (var scope = host.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<HostPlatformDbContext>();
+            var currentPhone = await db.Terminals.AsNoTracking().SingleAsync(row => row.Id == phone.Id);
+            var nextSelection = await AcknowledgedTableChanges.SelectAsync(db, currentPhone, changed.Id, null, CancellationToken.None);
+            Assert.Equal("changed_records", nextSelection.Reason);
+            Assert.Equal(baselineId, nextSelection.BaselineId);
+            Assert.Equal(new[] { 50 }, nextSelection.SelectedNumbers);
+            Console.WriteLine(JsonSerializer.Serialize(new { stage = "after-selected-before-next-refresh", nextSelection.Reason,
+                nextSelection.BaselineId, nextSelection.SelectedNumbers, originalSelectedSessionClosed = completed.NccSession!.EndedAtUtc != null }));
+        }
+        var coin = changed.Versions.Single(row => row.TableDefinitionId == source.Versions.Single(v => v.TableDefinition!.TableNumber == 50).TableDefinitionId);
         await Transfer(ncc.Port, phone.TerminalIdHex, [coin.EmbeddedPayload]);
         await using var finalScope = host.Services.CreateAsyncScope();
         var finalDb = finalScope.ServiceProvider.GetRequiredService<HostPlatformDbContext>();
@@ -230,7 +272,10 @@ public sealed class PostgresDownloadPreparationTests
         Assert.Equal(coin.Id, Assert.Single(automatic.Items).TableVersionId);
         Assert.Equal(DownloadScope.Partial, automatic.Scope);
         Assert.False(await finalDb.AuditEvents.AnyAsync(row => row.TerminalSessionId == completed.NccSessionId.ToString() && row.Action == "automatic_download_selection"));
-        Assert.True(await finalDb.AuditEvents.AnyAsync(row => row.TerminalSessionId == automatic.NccSessionId.ToString() && row.Action == "automatic_download_selection"));
+        var audit = await finalDb.AuditEvents.SingleAsync(row => row.TerminalSessionId == automatic.NccSessionId.ToString() && row.Action == "automatic_download_selection");
+        using var detail = JsonDocument.Parse(audit.DetailJson);
+        Assert.Equal("changed_records", detail.RootElement.GetProperty("Reason").GetString());
+        Assert.Equal(baselineId, detail.RootElement.GetProperty("BaselineId").GetGuid());
     }
 
     [PostgresIntegrationFact]
