@@ -1,0 +1,65 @@
+name: Matched SIP and NCC session
+on:
+  pull_request:
+    paths: ["backend/**", ".github/workflows/sip-native-session.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  actual-adapter-ncc:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: transport_fixture
+          POSTGRES_PASSWORD: transport_fixture
+          POSTGRES_DB: transport_fixture
+        ports: ["5432/tcp"]
+        options: >-
+          --health-cmd "pg_isready -U transport_fixture -d transport_fixture"
+          --health-interval 2s --health-timeout 3s --health-retries 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: backend-source
+      - uses: actions/checkout@v4
+        with:
+          repository: andrew867/CoinLine-emu
+          ref: 5edbfa5f58695a11634a43ac945ad513cc60dbf7
+          path: native-peer
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "9.0.x"
+      - name: Acquire and identify the actual modem executable
+        run: |
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y minimodem
+          mkdir -p transport-evidence
+          minimodem --version > transport-evidence/minimodem-version.txt 2>&1
+          grep -F '0.24' transport-evidence/minimodem-version.txt
+          sha256sum /usr/bin/minimodem > transport-evidence/minimodem-sha256.txt
+          dpkg-query -W minimodem > transport-evidence/minimodem-package.txt
+          git -C native-peer rev-parse HEAD > transport-evidence/adapter-head.txt
+          sha256sum native-peer/tools/modem-bridge/*.py > transport-evidence/adapter-files.txt
+      - name: Run actual adapter, media gateway and PostgreSQL NCC workflow
+        working-directory: backend-source
+        run: >-
+          dotnet test backend/tests/HostPlatform.Tests.Integration/HostPlatform.Tests.Integration.csproj
+          -c Release --filter FullyQualifiedName~PostgresSipNativeAdapterTests
+          --logger "console;verbosity=normal" --logger "trx;LogFileName=native-session.trx"
+          --results-directory ../transport-evidence/results
+        env:
+          COINLINE_POSTGRES_AUTH_TEST_CONNECTION: Host=127.0.0.1;Port=${{ job.services.postgres.ports[5432] }};Database=transport_fixture;Username=transport_fixture;Password=transport_fixture
+          COINLINE_NATIVE_MODEM_ADAPTER: ${{ github.workspace }}/native-peer/tools/modem-bridge/modem_bridge.py
+          COINLINE_TRANSPORT_EVIDENCE_DIRECTORY: ${{ github.workspace }}/transport-evidence
+          PYTHONDONTWRITEBYTECODE: "1"
+      - name: Preserve actual source, modem, session and shutdown evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: matched-sip-ncc-session
+          path: transport-evidence
+          if-no-files-found: error

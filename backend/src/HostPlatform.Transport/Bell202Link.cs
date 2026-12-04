@@ -22,6 +22,7 @@ public sealed class Bell202Link
     private double _txPhase;
     private double _bitSamplesLeft;
     private bool _currentMark = true;
+    private bool _currentQueuedBit;
     private bool _txPrimed;
 
     private readonly float[] _window = new float[Window];
@@ -32,6 +33,8 @@ public sealed class Bell202Link
     private int _rxBit;
     private int _rxValue;
     private double _samplesToSample;
+
+    public bool HasPendingTransmit => _txBits.Count != 0 || (_currentQueuedBit && _bitSamplesLeft > 0);
 
     public void Queue(ReadOnlySpan<byte> data)
     {
@@ -59,7 +62,8 @@ public sealed class Bell202Link
         {
             if (_bitSamplesLeft <= 0)
             {
-                if (!_txBits.TryDequeue(out _currentMark))
+                _currentQueuedBit = _txBits.TryDequeue(out _currentMark);
+                if (!_currentQueuedBit)
                     _currentMark = true;
                 _bitSamplesLeft += SamplesPerBit;
             }

@@ -10,6 +10,63 @@ namespace HostPlatform.Tests.SipModem;
 
 public sealed class SipAudioGatewayTests
 {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Ncc_eof_ends_the_acknowledged_sip_dialog_without_waiting_for_phone_hangup(bool finalBytes)
+    {
+        using var ncc = new TcpListener(IPAddress.Loopback, 0);
+        ncc.Start();
+        var accepted = ncc.AcceptTcpClientAsync();
+        await using var gateway = new SipAudioGateway(new SipModemOptions
+        {
+            Enabled = true, SipPort = 0, RtpPortStart = 0, PublicAddress = "127.0.0.1",
+            NccHost = "127.0.0.1", NccPort = ((IPEndPoint)ncc.LocalEndpoint).Port
+        }, NullLogger.Instance);
+        gateway.Start();
+        using var phone = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0));
+        var phonePort = ((IPEndPoint)phone.Client.LocalEndPoint!).Port;
+        await phone.SendAsync(Encoding.ASCII.GetBytes(Invite(phonePort, gateway.SipPort, "0", "PCMU/8000")),
+            new IPEndPoint(IPAddress.Loopback, gateway.SipPort));
+        var ok = await ReadSipAsync(phone, "SIP/2.0 200");
+        var finalResponse = ok[ok.LastIndexOf("SIP/2.0 200", StringComparison.Ordinal)..];
+        string Header(string name) => finalResponse.Split("\r\n").Single(line => line.StartsWith(name + ":", StringComparison.OrdinalIgnoreCase));
+        var ack = $"ACK sip:ncc@127.0.0.1:{gateway.SipPort} SIP/2.0\r\n" +
+            $"Via: SIP/2.0/UDP 127.0.0.1:{phonePort};branch=z9hG4bKack{phonePort}\r\n" +
+            Header("From") + "\r\n" + Header("To") + "\r\n" + Header("Call-ID") +
+            "\r\nCSeq: 1 ACK\r\nContent-Length: 0\r\n\r\n";
+        await phone.SendAsync(Encoding.ASCII.GetBytes(ack), new IPEndPoint(IPAddress.Loopback, gateway.SipPort));
+        using var client = await accepted.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(1, gateway.ActiveCalls);
+        var payload = finalBytes ? new byte[] { 0x02, 0x00, 0x41, 0xFF, 0x7F, 0x55, 0x10, 0x03, 0x80, 0x01, 0xA5, 0x03 } : [];
+        if (finalBytes) await client.GetStream().WriteAsync(payload);
+        client.Client.Shutdown(SocketShutdown.Both);
+        client.Close();
+        var bye = "";
+        var received = new List<byte>();
+        var decoder = new Bell202Link();
+        try
+        {
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            while (bye.Length == 0)
+            {
+                var packet = (await phone.ReceiveAsync(deadline.Token)).Buffer;
+                var message = Encoding.ASCII.GetString(packet);
+                if (message.StartsWith("BYE ", StringComparison.Ordinal)) { bye = message; break; }
+                if (packet.Length < 12 || (packet[0] >> 6) != 2) continue;
+                Assert.Equal(0, packet[0] & 0x1f); // The negotiated fixture has no CSRC or header extension.
+                Assert.Equal(0, packet[1] & 0x7f);
+                var samples = packet.AsSpan(12).ToArray().Select(value => G711Codec.MuLawDecode(value) / 32768f).ToArray();
+                received.AddRange(decoder.Push(samples));
+            }
+        }
+        catch (OperationCanceledException) { }
+        Assert.StartsWith("BYE ", bye, StringComparison.Ordinal);
+        Assert.Equal(payload, received);
+        Assert.Equal(0, gateway.ActiveCalls);
+        Console.WriteLine("Actual acknowledged SIP dialog received gateway BYE after the NCC TCP peer closed.");
+    }
+
     [Fact]
     public async Task G711_call_delivers_bell202_bytes_to_the_listener()
     {
@@ -181,17 +238,17 @@ public sealed class SipAudioGatewayTests
 
     private static async Task<string> ReadSipAsync(UdpClient phone, string marker)
     {
-        var text = "";
         var deadline = DateTime.UtcNow.AddSeconds(5);
-        while (DateTime.UtcNow < deadline && !text.Contains(marker, StringComparison.Ordinal))
+        while (DateTime.UtcNow < deadline)
         {
             var remaining = deadline - DateTime.UtcNow;
             using var cts = new CancellationTokenSource(remaining);
             var packet = await phone.ReceiveAsync(cts.Token);
-            text += Encoding.ASCII.GetString(packet.Buffer);
+            var message = Encoding.ASCII.GetString(packet.Buffer);
+            if (message.StartsWith(marker, StringComparison.Ordinal)) return message;
         }
 
-        return text;
+        return "";
     }
 
     private static int RtpPort(string sip)
