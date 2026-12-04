@@ -6,6 +6,7 @@ using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using HostPlatform.Api.Options;
 using HostPlatform.Domain;
 using HostPlatform.Infrastructure.Persistence;
 using HostPlatform.Protocols.Dlog;
@@ -14,6 +15,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 
 namespace HostPlatform.Tests.Integration;
 
@@ -604,7 +606,11 @@ public sealed class PostgresShadyBankAuthorizationTests
     public Task A_mismatched_release_receipt_stays_pending_and_retries_the_same_release_identity() =>
         VerifyZeroChargeRecoveryAsync(invalidFirstReceipt: true);
 
-    private static async Task VerifyZeroChargeRecoveryAsync(bool invalidFirstReceipt)
+    [PostgresIntegrationFact]
+    public Task A_later_capture_opt_in_does_not_repurpose_a_release_only_authorization_claim() =>
+        VerifyZeroChargeRecoveryAsync(invalidFirstReceipt: false, enableCaptureAfterAuthorization: true);
+
+    private static async Task VerifyZeroChargeRecoveryAsync(bool invalidFirstReceipt, bool enableCaptureAfterAuthorization = false)
     {
         const string route = "3335550123";
         var serviceKey = new string('K', 43);
@@ -655,6 +661,14 @@ public sealed class PostgresShadyBankAuthorizationTests
         var authorization = ManualCardLabTests.SyntheticAuthorizationRequest(route, 2, 81);
         Assert.Equal(0, (await Exchange(authorization))[1]);
         Assert.Single(bank.Reservations);
+        if (enableCaptureAfterAuthorization)
+        {
+            // Change only the current option snapshot after the durable authorization.
+            // The actual NCC upload and hosted worker must respect the original claim.
+            var current = host.Services.GetRequiredService<IOptions<CardPaymentOptions>>().Value.ShadyBankAuthorization;
+            current.CaptureUploadedCalls = true;
+            current.Bindings.Single().AllowCaptureUploadedCalls = true;
+        }
         var detail = new byte[54]; detail[0] = DlogCallDetailWire.CombinedDetails;
         DlogRateWire.EncodeRequest(route, false).AsSpan(3, 10).CopyTo(detail.AsSpan(2));
         BinaryPrimitives.WriteInt32LittleEndian(detail.AsSpan(27), 0);
