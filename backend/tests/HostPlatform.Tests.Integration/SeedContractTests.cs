@@ -252,7 +252,7 @@ public sealed class SeedContractTests
         foreach (var directory in System.IO.Directory.GetDirectories(source)) Copy(directory,Path.Combine(target,Path.GetFileName(directory)));
     }
 
-    private sealed class Harness : IAsyncDisposable
+    internal sealed class Harness : IAsyncDisposable
     {
         public required HostPlatformDbContext Db { get; init; }
         public required NpgsqlConnection Control { get; init; }

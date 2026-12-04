@@ -1,0 +1,18 @@
+# Complete bundle import acceptance, using separate input storage and the existing seed graph.
+services:
+  bundle-input:
+    image: python:3.12-slim
+    entrypoint: ["python", "/repo/scripts/seed_bundle.py"]
+    command: ["--output", "/prepared/input", "--owner-uid", "10001", "--owner-gid", "10001"]
+    volumes:
+      - ..:/repo:ro
+      - bundle-input:/prepared
+  seed:
+    depends_on:
+      bundle-input:
+        condition: service_completed_successfully
+    command: ["--seed-command", "apply", "--seed-directory", "/prepared/input", "--seed-receipts", "/var/coinline/payloads/seed/receipts"]
+    volumes:
+      - bundle-input:/prepared:ro
+volumes:
+  bundle-input:

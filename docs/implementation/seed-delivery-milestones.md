@@ -11,13 +11,17 @@ This ledger extends the [versioned seed contract milestone](seed-contract-milest
 | RECIPE-01 | Product-supported noninteractive complete graphical, regional, GPM103 and runtime catalogue recipe | Pending; GUI instructions do not satisfy this requirement |
 | RECIPE-02 | Preserve every source record, relationship, lifecycle state and payload; stable logical/runtime mapping and repeat apply | Existing graph contract verified; complete recipe execution pending |
 | RECIPE-03 | Real empty-volume detached login, complete recipe apply, repeat, export and reimport | Original graph workflow verified; complete recipe pending |
-| BUNDLE-01 | Immutable complete bundle, checked manifest/digests and operator delivery mechanism | Complete local input validated separately; released delivery pending |
-| BUNDLE-02 | Public-safe metadata without dropping operational payloads or reference variants | Pending inventory of publication transforms; raw inputs retained separately |
+| BUNDLE-01 | Immutable complete bundle, checked manifest/digests and operator delivery mechanism | Pinned archive committed; real PostgreSQL and detached Docker delivery passed. Alpha/tag promotion remains pending |
+| BUNDLE-02 | Public-safe metadata without dropping operational payloads or reference variants | All 166 original files inventoried; 161 byte-identical, five descriptive metadata revisions recorded, all operational bytes retained |
 | PAY-01 | Genuine positive payment selection, authorization, debit and later reconciliation | Pending native acceptance with terminal owner; no claim from this milestone |
 
 The complete input has 70 manifest records, two numbering overlays and 20 default/reference draft sets. The original graph's 209 owned rows and eight short payloads do not represent that complete recipe. Demo must require the complete bundle rather than falling back to a smaller dataset or manual setup.
 
 Supported runtime migration remains A0. Freeze sequencing, recovery and the remaining release-profile checks remain independently gated. No shared deployment, terminal assignment or emulator execution is authorized by this ledger.
+
+## Complete bundle delivery reproduction
+
+The [bundled input guide](../program/bundled-demo-data.md) gives the Docker-only commands, immutable archive and inventory digests. The [complete-bundle workflow](https://github.com/andrew867/CoinLine/actions/runs/46434026532) passed at `6ba77a3b`: six delivery cases, native import and real PostgreSQL acceptance, plus detached login, repeat, export/reimport and login-only recovery. The independent service reported 477 owned rows, 111 payloads and zero drift at initial, restored and recovered verification. These results close delivery implementation and preservation checks, without closing the complete graphical/regional/GPM103 recipe, producer execution linkage, native payment or alpha release requirements.
 
 ## Discovery reproduction
 
