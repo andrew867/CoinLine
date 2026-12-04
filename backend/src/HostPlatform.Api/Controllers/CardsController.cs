@@ -40,6 +40,8 @@ public sealed class CardsController(
                 ? _opts.ShadyBankAuthorization.Bindings.Length : 0,
             shadyBankCaptureEnabled = _opts.ShadyBankAuthorization?.Enabled == true &&
                 _opts.ShadyBankAuthorization.CaptureUploadedCalls,
+            shadyBankZeroChargeReleaseEnabled = _opts.ShadyBankAuthorization?.Enabled == true &&
+                _opts.ShadyBankAuthorization.ReleaseZeroChargeCalls,
             labSettlementEnabled = _opts.LabAuthorization?.Enabled == true && _opts.LabAuthorization.SettleUploadedCalls,
             physicalCardWritesDisabled = _opts.PhysicalCardWritesDisabled,
             banner =
@@ -475,7 +477,7 @@ public sealed class CardsController(
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? RateSource,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] Guid? RatePlanVersionId);
 
-    /// <summary>External bank posting receipts and unresolved intents, not a local account debit.</summary>
+    /// <summary>External bank capture and release receipts with unresolved intents.</summary>
     [HttpGet("merchant-captures")]
     public async Task<ActionResult<IEnumerable<object>>> MerchantCaptures([FromQuery] Guid? terminalId, CancellationToken ct)
     {
@@ -486,8 +488,8 @@ public sealed class CardsController(
             {
                 row.Id, row.TerminalId, terminalDisplayName = row.Terminal!.DisplayName,
                 row.AuthorizationDecisionId, row.UploadBatchId, row.CallSequence, row.CallStartedAtUtc,
-                row.DurationSeconds, row.AmountUsd, row.Status, row.AttemptCount, row.LastResult,
-                row.CreatedAtUtc, row.LastAttemptAtUtc, row.PostedAtUtc, row.NextAttemptAtUtc
+                row.DurationSeconds, row.AmountUsd, row.Operation, row.Status, row.AttemptCount, row.LastResult,
+                row.CreatedAtUtc, row.LastAttemptAtUtc, row.PostedAtUtc, row.ReleasedAtUtc, row.NextAttemptAtUtc
             }).ToListAsync(ct));
     }
 

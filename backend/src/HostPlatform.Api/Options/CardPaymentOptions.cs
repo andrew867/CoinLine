@@ -22,6 +22,8 @@ public sealed class ShadyBankAuthorizationOptions
     public bool Enabled { get; set; }
     /// <summary>Separate opt-in for posting matched uploaded call records to the scoped bank service.</summary>
     public bool CaptureUploadedCalls { get; set; }
+    /// <summary>Separate opt-in for releasing reservations matched to completed zero-charge call records.</summary>
+    public bool ReleaseZeroChargeCalls { get; set; }
     public string ServiceUrl { get; set; } = "";
     public string ServiceKey { get; set; } = "";
     public bool AllowLoopbackHttp { get; set; }
@@ -36,6 +38,8 @@ public sealed class ShadyBankInstrumentBinding
     public bool AllowAuthorizationOnlyRate { get; set; }
     /// <summary>Capture is allowed only for this explicitly reviewed synthetic binding.</summary>
     public bool AllowCaptureUploadedCalls { get; set; }
+    /// <summary>Release is allowed only for zero-charge records matched to this explicit binding.</summary>
+    public bool AllowReleaseZeroChargeCalls { get; set; }
     /// <summary>Explicit phone-local clock offset from UTC, needed to associate a call record.</summary>
     public int? TerminalClockOffsetMinutes { get; set; }
     // Opaque bank-issued instrument token, not a PAN or a card credential.

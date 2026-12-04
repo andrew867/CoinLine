@@ -12,7 +12,7 @@ using Microsoft.Extensions.Options;
 
 namespace HostPlatform.Api.Hosting;
 
-/// <summary>Match a genuine completed NCC call record to an explicitly eligible reservation before creating a durable external posting intent.</summary>
+/// <summary>Match a completed NCC call record to an explicit reservation before creating a durable capture or zero-charge release intent.</summary>
 internal sealed class ShadyBankCaptureCoordinator(HostPlatformDbContext db, IOptions<CardPaymentOptions> options,
     IHttpClientFactory clientFactory, TimeProvider clock)
 {
@@ -22,14 +22,24 @@ internal sealed class ShadyBankCaptureCoordinator(HostPlatformDbContext db, IOpt
     private sealed record StoredSession(Guid NccSessionId);
 
     private ShadyBankAuthorizationOptions Bank => options.Value.ShadyBankAuthorization;
-    private bool Enabled => Bank is { Enabled: true, CaptureUploadedCalls: true } && db.Database.IsNpgsql();
-    private static bool EligibleBinding(ShadyBankInstrumentBinding binding) => binding.AllowCaptureUploadedCalls &&
+    private bool Enabled => Bank.Enabled && (Bank.CaptureUploadedCalls || Bank.ReleaseZeroChargeCalls) && db.Database.IsNpgsql();
+    private bool OperationEnabled(MerchantSettlementOperation operation) => operation switch
+    {
+        MerchantSettlementOperation.Capture => Bank.CaptureUploadedCalls,
+        MerchantSettlementOperation.ReleaseZeroCharge => Bank.ReleaseZeroChargeCalls,
+        _ => false
+    };
+    private bool EligibleBinding(ShadyBankInstrumentBinding binding, MerchantSettlementOperation operation) => OperationEnabled(operation) &&
+        (operation == MerchantSettlementOperation.Capture ? binding.AllowCaptureUploadedCalls : binding.AllowReleaseZeroChargeCalls) &&
         binding.TerminalClockOffsetMinutes is >= -840 and <= 840 && SyntheticLabCardAuthorizationProvider.IsReservedDestination(binding.Destination);
+    private Uri Endpoint(MerchantSettlementOperation operation) => operation == MerchantSettlementOperation.Capture
+        ? ShadyBankAuthorizationClient.CaptureEndpoint(Bank) : ShadyBankAuthorizationClient.ReleaseEndpoint(Bank);
 
     internal async Task PrepareRecentAsync(CancellationToken ct)
     {
         if (!Enabled) return;
-        var ids = Bank.Bindings.Where(EligibleBinding).Select(b => b.TerminalId).Distinct().ToArray();
+        var ids = Bank.Bindings.Where(b => EligibleBinding(b, MerchantSettlementOperation.Capture) ||
+            EligibleBinding(b, MerchantSettlementOperation.ReleaseZeroCharge)).Select(b => b.TerminalId).Distinct().ToArray();
         var cutoff = clock.GetUtcNow().UtcDateTime - ReservationWindow;
         // The capture binding is explicitly limited to a synthetic bench. Sweep
         // recent completed uploads as recovery for a crash between receipt and intent.
@@ -47,13 +57,16 @@ internal sealed class ShadyBankCaptureCoordinator(HostPlatformDbContext db, IOpt
         if (batch.TerminalId is not { } terminalId || batch.CreatedAtUtc < now - ReservationWindow || batch.CreatedAtUtc > now ||
             batch.Records.Count != 1 || batch.RawPayload.Length != 0 || batch.Records.Single().RawPayload.Length != 0 ||
             TerminalUploads.ReadMetadata<DlogCallDetailWire.CallDetail>(batch.Records.Single().DecodedMetadataJson) is not { } detail ||
-            !SyntheticLabCdrSettlement.IsCandidate(detail) || detail.AmountCharged is not (> 0 and <= 65535) ||
+            detail.MessageType != DlogCallDetailWire.CombinedDetails || detail.DialedPrefixOnly || detail.Payment != "Credit card" ||
+            detail.CallType is not ("Local" or "Intra-area toll" or "Inter-area toll") || detail.TerminalStart == null ||
+            detail.DurationSeconds is not > 0 || detail.AmountCharged is not (>= 0 and <= 65535) ||
             !batch.IdempotencyKey.StartsWith($"{TerminalUploads.CallDetailPrefix}{terminalId:N}:", StringComparison.Ordinal) ||
             TerminalUploads.ReadMetadata<StoredSession>(batch.DecodedMetadataJson) is not { } session ||
             !await IsClosedSessionAsync(terminalId, session.NccSessionId, ct) ||
             !await db.Terminals.AsNoTracking().AnyAsync(t => t.Id == terminalId && t.DeactivatedAtUtc == null, ct)) return;
 
-        var bindings = Bank.Bindings.Where(b => b.TerminalId == terminalId && EligibleBinding(b) && MatchesRoute(detail.DialedDigits, b.Destination)).ToArray();
+        var operation = detail.AmountCharged == 0 ? MerchantSettlementOperation.ReleaseZeroCharge : MerchantSettlementOperation.Capture;
+        var bindings = Bank.Bindings.Where(b => b.TerminalId == terminalId && EligibleBinding(b, operation) && MatchesRoute(detail.DialedDigits, b.Destination)).ToArray();
         if (bindings.Length != 1) return;
         var binding = bindings[0];
         DateTime started;
@@ -74,7 +87,8 @@ internal sealed class ShadyBankCaptureCoordinator(HostPlatformDbContext db, IOpt
             var a = CardAuthorizationAudit.Read(row.DetailJson);
             if (a is not { Provider: CardAuthorizationAudit.ShadyBankProvider, Outcome: "approved", Reason: "bank_approved",
                     CaptureRequestId: { } requestId, CapturePeriodSeconds: > 0 } ||
-                a.CallSequence != detail.Sequence || a.QuotedAmountUsd != amount || detail.DurationSeconds > a.CapturePeriodSeconds ||
+                a.CallSequence != detail.Sequence || a.QuotedAmountUsd is not (> 0 and <= 655.35m) ||
+                operation == MerchantSettlementOperation.Capture && a.QuotedAmountUsd != amount || detail.DurationSeconds > a.CapturePeriodSeconds ||
                 row.CreatedAtUtc > batch.CreatedAtUtc || !Guid.TryParse(row.TerminalSessionId, out var authorizationSession) ||
                 !await IsClosedSessionAsync(terminalId, authorizationSession, ct)) continue;
             var claim = await db.AuditEvents.AsNoTracking().SingleOrDefaultAsync(r => r.Id == requestId, ct);
@@ -86,7 +100,7 @@ internal sealed class ShadyBankCaptureCoordinator(HostPlatformDbContext db, IOpt
                     .SingleOrDefaultAsync(q => q.Id == quoteId && q.TerminalId == terminalId && q.Mode == RatingMode.RealTimeRated, ct);
                 if (quote == null || !MatchesRoute(quote.DialedDigits, binding.Destination) || quote.StartedAtUtc > row.CreatedAtUtc ||
                     row.CreatedAtUtc - quote.StartedAtUtc > MatchWindow || started < quote.StartedAtUtc.AddSeconds(-30) ||
-                    SyntheticLabCardAuthorizationProvider.EligibleQuotedAmount(quote) != amount ||
+                    SyntheticLabCardAuthorizationProvider.EligibleQuotedAmount(quote) != a.QuotedAmountUsd ||
                     BinaryPrimitives.ReadUInt16LittleEndian(quote.ResponseRaw.AsSpan(2, 2)) != a.CapturePeriodSeconds) continue;
             }
             else if (a.RateSource != "authorization_only" || a.CapturePeriodSeconds != 60) continue;
@@ -97,17 +111,18 @@ internal sealed class ShadyBankCaptureCoordinator(HostPlatformDbContext db, IOpt
         var group = requestGroups.Single();
         var selected = group.OrderBy(m => m.Row.CreatedAtUtc).ThenBy(m => m.Row.Id).First();
         if (group.Any(m => m.Approval.QuoteId != selected.Approval.QuoteId || m.Approval.MessageType != selected.Approval.MessageType ||
-                m.Approval.CapturePeriodSeconds != selected.Approval.CapturePeriodSeconds)) return;
+                m.Approval.CapturePeriodSeconds != selected.Approval.CapturePeriodSeconds ||
+                m.Approval.QuotedAmountUsd != selected.Approval.QuotedAmountUsd)) return;
         var reservation = group.Key;
         if (await db.MerchantCaptureIntents.AsNoTracking().AnyAsync(i => i.AuthorizationRequestId == reservation || i.UploadBatchId == batch.Id, ct)) return;
         var intent = new MerchantCaptureIntent
         {
-            // A host-generated settlement ID is retained through every retry. No credential or bank reference enters this identifier.
-            Id = new Guid(SHA256.HashData(Encoding.UTF8.GetBytes($"coinline-merchant-capture:{reservation:N}:{batch.Id:N}")).AsSpan(0, 16)),
+            // Each action retains one independent request ID through every retry, without credentials or bank references.
+            Id = new Guid(SHA256.HashData(Encoding.UTF8.GetBytes($"coinline-merchant-{(operation == MerchantSettlementOperation.Capture ? "capture" : "release-zero-charge")}:{reservation:N}:{batch.Id:N}")).AsSpan(0, 16)),
             TerminalId = terminalId, AuthorizationRequestId = reservation, AuthorizationDecisionId = selected.Row.Id,
             UploadBatchId = batch.Id, CallSequence = detail.Sequence, CallStartedAtUtc = started,
-            DurationSeconds = detail.DurationSeconds.Value, AmountUsd = amount,
-            BindingFingerprint = BindingFingerprint(binding, ShadyBankAuthorizationClient.CaptureEndpoint(Bank)),
+            DurationSeconds = detail.DurationSeconds.Value, AmountUsd = selected.Approval.QuotedAmountUsd!.Value, Operation = operation,
+            BindingFingerprint = BindingFingerprint(binding, Endpoint(operation)),
             Status = MerchantCaptureStatus.Pending, NextAttemptAtUtc = now
         };
         db.MerchantCaptureIntents.Add(intent);
@@ -133,7 +148,9 @@ internal sealed class ShadyBankCaptureCoordinator(HostPlatformDbContext db, IOpt
     {
         if (!Enabled) return;
         var now = clock.GetUtcNow().UtcDateTime;
-        var ids = await db.MerchantCaptureIntents.AsNoTracking().Where(i => i.Status == MerchantCaptureStatus.Pending && i.NextAttemptAtUtc <= now)
+        var ids = await db.MerchantCaptureIntents.AsNoTracking().Where(i => i.Status == MerchantCaptureStatus.Pending && i.NextAttemptAtUtc <= now &&
+            (i.Operation == MerchantSettlementOperation.Capture && Bank.CaptureUploadedCalls ||
+             i.Operation == MerchantSettlementOperation.ReleaseZeroCharge && Bank.ReleaseZeroChargeCalls))
             .OrderBy(i => i.NextAttemptAtUtc).ThenBy(i => i.Id).Select(i => i.Id).Take(16).ToArrayAsync(ct);
         foreach (var id in ids) await DispatchAsync(id, ct);
     }
@@ -144,8 +161,9 @@ internal sealed class ShadyBankCaptureCoordinator(HostPlatformDbContext db, IOpt
         var row = await db.MerchantCaptureIntents.SingleOrDefaultAsync(i => i.Id == id && i.Status == MerchantCaptureStatus.Pending &&
             i.NextAttemptAtUtc <= now, ct);
         if (row == null) return;
-        var endpoint = ShadyBankAuthorizationClient.CaptureEndpoint(Bank);
-        var binding = Bank.Bindings.Where(b => b.TerminalId == row.TerminalId && EligibleBinding(b) && BindingFingerprint(b, endpoint) == row.BindingFingerprint).ToArray();
+        if (!OperationEnabled(row.Operation)) { db.Entry(row).State = EntityState.Detached; return; }
+        var endpoint = Endpoint(row.Operation);
+        var binding = Bank.Bindings.Where(b => b.TerminalId == row.TerminalId && EligibleBinding(b, row.Operation) && BindingFingerprint(b, endpoint) == row.BindingFingerprint).ToArray();
         if (binding.Length != 1 || row.CreatedAtUtc < now - ReservationWindow || row.AttemptCount >= MaximumAttempts ||
             !await db.Terminals.AsNoTracking().AnyAsync(t => t.Id == row.TerminalId && t.DeactivatedAtUtc == null, ct))
         {
@@ -164,8 +182,17 @@ internal sealed class ShadyBankCaptureCoordinator(HostPlatformDbContext db, IOpt
         try
         {
             using var client = clientFactory.CreateClient(ShadyBankAuthorizationClient.ClientName);
-            await ShadyBankAuthorizationClient.CaptureAsync(client, endpoint, Bank.ServiceKey, row.AuthorizationRequestId, row.Id, row.AmountUsd, deadline.Token);
-            row.Status = MerchantCaptureStatus.Posted; row.PostedAtUtc = clock.GetUtcNow().UtcDateTime; result = "posted";
+            if (row.Operation == MerchantSettlementOperation.ReleaseZeroCharge)
+            {
+                var reservation = await ShadyBankAuthorizationClient.ReleaseAsync(client, endpoint, Bank.ServiceKey,
+                    row.AuthorizationRequestId, row.Id, row.AmountUsd, deadline.Token);
+                row.Status = MerchantCaptureStatus.Released; row.ReleasedAtUtc = clock.GetUtcNow().UtcDateTime; result = "released_" + reservation;
+            }
+            else
+            {
+                await ShadyBankAuthorizationClient.CaptureAsync(client, endpoint, Bank.ServiceKey, row.AuthorizationRequestId, row.Id, row.AmountUsd, deadline.Token);
+                row.Status = MerchantCaptureStatus.Posted; row.PostedAtUtc = clock.GetUtcNow().UtcDateTime; result = "posted";
+            }
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested) { result = "timeout"; }
         catch (HttpRequestException ex)
@@ -176,7 +203,7 @@ internal sealed class ShadyBankCaptureCoordinator(HostPlatformDbContext db, IOpt
         catch (InvalidCardProviderResponseException) { result = "invalid_response"; }
         catch (Exception) when (!ct.IsCancellationRequested) { result = "provider_failed"; }
         row.LastResult = result;
-        if (row.Status != MerchantCaptureStatus.Posted && (permanent || row.AttemptCount >= MaximumAttempts)) row.Status = MerchantCaptureStatus.NeedsReview;
+        if (row.Status == MerchantCaptureStatus.Pending && (permanent || row.AttemptCount >= MaximumAttempts)) row.Status = MerchantCaptureStatus.NeedsReview;
         row.Version++;
         await SaveDispatchAsync(row, ct);
     }

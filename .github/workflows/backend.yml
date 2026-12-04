@@ -75,6 +75,9 @@ jobs:
       - name: Build solution
         run: dotnet build HostPlatform.sln --configuration Release --no-restore
 
+      - name: Export current source inventory for review
+        run: dotnet run --project tools/HostPlatform.Tools.SeedDiscovery -c Release -- write .. "$RUNNER_TEMP/coinline-source-inventory.json"
+
       - name: Test (all projects)
         run: |
           selection=()
@@ -100,5 +103,14 @@ jobs:
         with:
           name: backend-test-results
           path: backend/TestResults/**/*.trx
+          if-no-files-found: ignore
+          retention-days: 14
+
+      - name: Upload source inventory candidate
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-source-inventory-candidate
+          path: ${{ runner.temp }}/coinline-source-inventory.json
           if-no-files-found: ignore
           retention-days: 14

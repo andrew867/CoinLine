@@ -24,6 +24,9 @@ internal static class ShadyBankAuthorizationClient
         if (options.CaptureUploadedCalls && (!options.Bindings.Any(binding => binding.AllowCaptureUploadedCalls) ||
             options.Bindings.Any(binding => binding.AllowCaptureUploadedCalls && binding.TerminalClockOffsetMinutes is not (>= -840 and <= 840))))
             throw new InvalidOperationException("ShadyBank capture requires an explicitly qualified binding and its phone-local clock offset.");
+        if (options.ReleaseZeroChargeCalls && (!options.Bindings.Any(binding => binding.AllowReleaseZeroChargeCalls) ||
+            options.Bindings.Any(binding => binding.AllowReleaseZeroChargeCalls && binding.TerminalClockOffsetMinutes is not (>= -840 and <= 840))))
+            throw new InvalidOperationException("ShadyBank release requires an explicit zero-charge binding and its phone-local clock offset.");
         return uri;
     }
 
@@ -32,6 +35,13 @@ internal static class ShadyBankAuthorizationClient
         if (!options.Enabled || !options.CaptureUploadedCalls)
             throw new InvalidOperationException("ShadyBank capture is disabled.");
         return new Uri(Validate(options), "/api/merchant/capture");
+    }
+
+    internal static Uri ReleaseEndpoint(ShadyBankAuthorizationOptions options)
+    {
+        if (!options.Enabled || !options.ReleaseZeroChargeCalls)
+            throw new InvalidOperationException("ShadyBank zero-charge release is disabled.");
+        return new Uri(Validate(options), "/api/merchant/release");
     }
 
     private static bool IsOpaqueToken(string? token, int min, int max) => token != null && token.Length >= min && token.Length <= max
@@ -91,6 +101,34 @@ internal static class ShadyBankAuthorizationClient
             !root.TryGetProperty("settlement_id", out var receipt) || receipt.ValueKind != JsonValueKind.String ||
             receipt.GetString() != settlementId.ToString("D"))
             throw new InvalidCardProviderResponseException();
+    }
+
+    internal static async Task<string> ReleaseAsync(HttpClient client, Uri endpoint, string serviceKey,
+        Guid requestId, Guid releaseId, decimal amount, CancellationToken ct)
+    {
+        if (endpoint.AbsolutePath != "/api/merchant/release" || requestId == Guid.Empty || releaseId == Guid.Empty ||
+            requestId == releaseId || amount is <= 0 or > 655.35m || decimal.Round(amount, 2) != amount)
+            throw new InvalidOperationException("Invalid scoped zero-charge release request.");
+        using var request = new HttpRequestMessage(HttpMethod.Post, endpoint);
+        request.Headers.Add("X-Shadybank-Merchant-Key", serviceKey);
+        request.Content = new ByteArrayContent(JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            request_id = requestId.ToString("D"), release_id = releaseId.ToString("D"),
+            amount = amount.ToString("F2", CultureInfo.InvariantCulture), reason = "zero_charge"
+        }));
+        request.Content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
+        using var response = await client.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, ct);
+        if (response.StatusCode != HttpStatusCode.OK)
+            throw new HttpRequestException("Merchant release HTTP failure.", null, response.StatusCode);
+        using var document = await ReadSmallJsonAsync(response, ct);
+        var root = document.RootElement;
+        if (root.ValueKind != JsonValueKind.Object || root.EnumerateObject().Count() != 3 ||
+            !root.TryGetProperty("status", out var status) || status.ValueKind != JsonValueKind.String || status.GetString() != "released" ||
+            !root.TryGetProperty("release_id", out var receipt) || receipt.ValueKind != JsonValueKind.String || receipt.GetString() != releaseId.ToString("D") ||
+            !root.TryGetProperty("reservation_status", out var reservation) || reservation.ValueKind != JsonValueKind.String ||
+            reservation.GetString() is not ("voided" or "expired"))
+            throw new InvalidCardProviderResponseException();
+        return reservation.GetString()!;
     }
 
     private static async Task<JsonDocument> ReadSmallJsonAsync(HttpResponseMessage response, CancellationToken ct)

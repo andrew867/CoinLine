@@ -28,6 +28,8 @@ public sealed class PostgresShadyBankAuthorizationTests
     [InlineData("query")]
     [InlineData("capture-without-binding")]
     [InlineData("capture-without-offset")]
+    [InlineData("release-without-binding")]
+    [InlineData("release-without-offset")]
     public async Task Invalid_provider_configuration_refuses_startup(string mode)
     {
         await using var host = new WebApplicationFactory<Program>().WithWebHostBuilder(web => web
@@ -39,12 +41,15 @@ public sealed class PostgresShadyBankAuthorizationTests
                 "https://bank.example.invalid/api/merchant/authorize" + (mode == "query" ? "?unexpected=1" : ""))
             .UseSetting("CardPayments:ShadyBankAuthorization:ServiceKey", mode == "missing-key" ? "" : new string('K',43))
             .UseSetting("CardPayments:ShadyBankAuthorization:CaptureUploadedCalls", mode.StartsWith("capture-", StringComparison.Ordinal) ? "true" : "false")
+            .UseSetting("CardPayments:ShadyBankAuthorization:ReleaseZeroChargeCalls", mode.StartsWith("release-", StringComparison.Ordinal) ? "true" : "false")
             .UseSetting("CardPayments:ShadyBankAuthorization:Bindings:0:TerminalId", Guid.NewGuid().ToString())
             .UseSetting("CardPayments:ShadyBankAuthorization:Bindings:0:Destination", "3335550123")
             .UseSetting("CardPayments:ShadyBankAuthorization:Bindings:0:AllowCaptureUploadedCalls", mode == "capture-without-offset" ? "true" : "false")
+            .UseSetting("CardPayments:ShadyBankAuthorization:Bindings:0:AllowReleaseZeroChargeCalls", mode == "release-without-offset" ? "true" : "false")
             .UseSetting("CardPayments:ShadyBankAuthorization:Bindings:0:InstrumentToken", mode == "bad-instrument" ? "bad" : new string('T',43)));
         var error = Assert.Throws<InvalidOperationException>(() => host.CreateClient());
-        Assert.Contains(mode == "both" ? "Choose either" : mode.StartsWith("capture-", StringComparison.Ordinal) ? "ShadyBank capture requires" : "ShadyBank requires", error.Message);
+        Assert.Contains(mode == "both" ? "Choose either" : mode.StartsWith("capture-", StringComparison.Ordinal) ? "ShadyBank capture requires" :
+            mode.StartsWith("release-", StringComparison.Ordinal) ? "ShadyBank release requires" : "ShadyBank requires", error.Message);
     }
 
     [PostgresIntegrationFact]
@@ -647,6 +652,20 @@ public sealed class PostgresShadyBankAuthorizationTests
         byte[] stamp = [(byte)(started.Year - 1900), (byte)started.Month, (byte)started.Day, (byte)started.Hour,
             (byte)started.Minute, (byte)started.Second, 0, 0, 10, 0x44];
         stamp.CopyTo(detail, 33);
+        // The release-only binding must ignore unmatched, charged and unanswered uploads.
+        var wrongSequence = detail.ToArray(); BinaryPrimitives.WriteUInt16LittleEndian(wrongSequence.AsSpan(31), 82);
+        var charged = detail.ToArray(); BinaryPrimitives.WriteInt32LittleEndian(charged.AsSpan(27), 5);
+        var negative = detail.ToArray(); BinaryPrimitives.WriteInt32LittleEndian(negative.AsSpan(27), -1);
+        var unanswered = detail.ToArray(); unanswered[42] = 0x41;
+        foreach (var invalid in new[] { wrongSequence, charged, negative, unanswered })
+            Assert.Equal(DlogCallDetailWire.Acknowledgement, (await Exchange(invalid))[0]);
+        await Task.Delay(TimeSpan.FromSeconds(6));
+        Assert.Empty(bank.ReleaseRequests); Assert.Empty(bank.CaptureRequests);
+        await using (var scope = host.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<HostPlatformDbContext>();
+            Assert.False(await db.MerchantCaptureIntents.AnyAsync(row => row.TerminalId == terminal.Id));
+        }
         Assert.Equal(DlogCallDetailWire.Acknowledgement, (await Exchange(detail))[0]);
         using var closedDeadline = new CancellationTokenSource(TimeSpan.FromSeconds(12));
         while (true)
@@ -672,6 +691,9 @@ public sealed class PostgresShadyBankAuthorizationTests
             await Task.Delay(100, receiptDeadline.Token);
         }
         Assert.Equal(0.05m, intent.AmountUsd);
+        Assert.Equal(MerchantSettlementOperation.ReleaseZeroCharge, intent.Operation);
+        Assert.NotNull(intent.ReleasedAtUtc); Assert.Null(intent.PostedAtUtc);
+        Assert.Equal("released_voided", intent.LastResult);
         Assert.Equal(2, intent.AttemptCount);
         Assert.Equal(intent.Id, bank.Releases[intent.AuthorizationRequestId]);
         Assert.Equal(2, bank.ReleaseRequests.Count);
