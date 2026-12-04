@@ -185,6 +185,8 @@ builder.Services.AddHostedService(sp => sp.GetRequiredService<HostPlatform.SipMo
 builder.Services.Configure<HostPlatform.Api.Hosting.SerialModemOptions>(
     builder.Configuration.GetSection(HostPlatform.Api.Hosting.SerialModemOptions.SectionName));
 builder.Services.AddSingleton<HostPlatform.Api.Hosting.SerialAtModemService>();
+builder.Services.AddSingleton<HostPlatform.Api.Hosting.ISerialPortCatalog, HostPlatform.Api.Hosting.SerialPortCatalog>();
+builder.Services.AddSingleton<HostPlatform.Api.Hosting.SerialModemSettings>();
 builder.Services.AddHostedService(sp => sp.GetRequiredService<HostPlatform.Api.Hosting.SerialAtModemService>());
 
 var nccListenOnly = string.Equals(Environment.GetEnvironmentVariable("COINLINE_NCC_LISTEN_ONLY"), "1", StringComparison.Ordinal);

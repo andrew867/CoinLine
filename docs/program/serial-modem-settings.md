@@ -1,0 +1,19 @@
+# Serial modem settings
+
+The Settings page configures the serial modem inlet on the backend data-process host. The emulator's separate modem configuration screen configures its own adapter host. Each screen discovers devices on the machine that will open them.
+
+The backend port list comes from `System.IO.Ports.SerialPort.GetPortNames`. It uses the operating system's serial provider, including registered USB serial devices. Windows names use COM ports; Linux and macOS return device paths. Refreshing the list does not open devices. Discovery does not establish that a port is free, accessible to the service account, connected to a modem, or usable for a call. A saved device that is no longer listed remains visible and selected.
+
+The form saves enablement, device, baud rate, flow control, DTR/RTS settings and the NCC destination. The inlet retains its existing 8 data bits, no parity and 1 stop bit. RTS/CTS manages RTS when hardware flow control is selected. Saving writes private settings on the backend host and leaves the active process and any bridge unchanged. The page shows saved and active values separately. Restart the backend process at an appropriate idle boundary to load changed settings.
+
+Settings are stored under the configured payload storage root, in `configuration/serial-modem.json`. A host without a payload root uses its service account's local application data directory. `SerialModem:SettingsPath` can select a separate persistent file. Container installations should retain the configured payload volume. A save error is displayed instead of reporting successful persistence. New settings are flushed to a private temporary file and renamed into place.
+
+Explicit environment variables `SerialModem__Enabled` (true or false) and `SerialModem__PortName` take precedence over the private saved file. Ordinary appsettings values are defaults when no private file exists. `COINLINE_SERIAL_MODEM` accepts `0` or `1` and takes precedence over either enablement value; `COINLINE_NCC_PORT` overrides the NCC port. Invalid overrides stop the inlet with a configuration error. The page shows saved, effective next-start and active configuration separately. Restart is required only when the effective next-start configuration differs from the active configuration, including the test-host suppression rule. Saving does not change environment variables or a running inlet.
+
+Transport read permission controls status and discovery. Saving requires both an Operator or higher role and transport update permission, consistent with the host's ordinary operational configuration mutators. A Viewer cannot write even when a legacy or transport-update profile otherwise permits the action. The endpoint enforces this policy independently of the form.
+
+Every nonempty selected device must occur in the backend host's current port catalog when saved, including when the inlet is disabled. Clear the selection to save a disabled inlet without a device. An already saved disconnected selection remains visible; it is never silently replaced. The NCC destination must be an IP address or DNS host name with a valid TCP port, without a URL scheme, path or embedded port.
+
+An enabled inlet opens its selected serial device before answering a call. Missing-device, access-denied or in-use, and serial I/O failures remain visible in status. The service retries the same configured device. After a real modem CONNECT result, the existing NCC TCP bridge carries the native bytes. A serial failure does not select a different device or substitute a TCP-only adapter.
+
+Software configuration and operating-system discovery are qualified separately from modem hardware, a peer line and physical communication. Those physical results require an actual selected setup. The separate SIP path also retains its own media and native-session evidence requirements.

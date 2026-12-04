@@ -161,7 +161,8 @@ public static class OperatorPermissions
         Screen("hardware-validation", "Hardware validation",
             ("HardwareValidation", R, "Checklists EvidenceGuide ListCapturedSessions GetCapturedSession"),
             ("HardwareValidation", A, "ImportCapturedSession"), ("HardwareValidation", U, "ReplayCapturedSession"));
-        Screen("transport", "Modem transport", ("SerialModem", R, "Get"), ("SipModem", R, "Get"), ("SipModem", U, "SelfTest Hangup"));
+        Screen("transport", "Modem transport", ("SerialModem", R, "Get Ports Configuration"), ("SerialModem", U, "SaveConfiguration"),
+            ("SipModem", R, "Get"), ("SipModem", U, "SelfTest Hangup"));
         Screen("inmate-features", "Inmate features", ("InmateFeatures", R, "Schema List Get"),
             ("InmateFeatures", A, "Create"), ("InmateFeatures", U, "Update"), ("InmateFeatures", D, "Delete"));
         Screen("inmate-assignments", "Inmate terminal configuration", ("TerminalInmateConfiguration", R, "Get"),

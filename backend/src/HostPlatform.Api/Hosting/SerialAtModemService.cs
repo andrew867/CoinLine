@@ -11,7 +11,8 @@ namespace HostPlatform.Api.Hosting;
 /// SerialModem:Enabled and a PortName are set.
 /// </summary>
 public sealed class SerialAtModemService(
-    IOptions<SerialModemOptions> options,
+    SerialModemSettings settings,
+    IConfiguration configurationSource,
     IHostEnvironment env,
     ILogger<SerialAtModemService> logger) : BackgroundService
 {
@@ -22,6 +23,11 @@ public sealed class SerialAtModemService(
     private volatile string _nccHost = "127.0.0.1";
     private volatile string _note = "Serial modem inlet is off.";
     private int _activeBridges;
+    private volatile SerialModemConfiguration? _activeConfiguration;
+    private volatile string? _errorKind;
+    public SerialModemConfiguration? ActiveConfiguration => _activeConfiguration;
+    public SerialModemConfiguration ResolveForNextStart(SerialModemConfiguration saved) =>
+        SerialModemStartupConfiguration.Resolve(saved, configurationSource, env);
 
     public SerialModemSnapshot Snapshot => new()
     {
@@ -34,15 +40,23 @@ public sealed class SerialAtModemService(
         NccPort = _nccPort,
         ActiveBridges = Volatile.Read(ref _activeBridges),
         Phase = _phase,
-        Note = _note
+        Note = _note,
+        ErrorKind = _errorKind
     };
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        var configured = options.Value;
-        var flag = Environment.GetEnvironmentVariable("COINLINE_SERIAL_MODEM");
-        var enabled = configured.Enabled || string.Equals(flag, "1", StringComparison.Ordinal);
-        if (!enabled || string.Equals(flag, "0", StringComparison.Ordinal))
+        SerialModemConfiguration configured;
+        try { configured = ResolveForNextStart(settings.Read()); }
+        catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Text.Json.JsonException or InvalidOperationException or ArgumentException)
+        {
+            _phase = "configuration-error";
+            _errorKind = "configuration-error";
+            _note = "Saved serial settings could not be loaded. " + error.Message;
+            return;
+        }
+        _activeConfiguration = configured;
+        if (!configured.Enabled)
         {
             _phase = "off";
             _note = "Serial modem inlet is off.";
@@ -50,27 +64,9 @@ public sealed class SerialAtModemService(
             return;
         }
 
-        if (env.IsEnvironment("Testing") && !string.Equals(flag, "1", StringComparison.Ordinal))
-        {
-            _phase = "off";
-            _note = "Serial modem inlet is not started for the test host.";
-            logger.LogInformation("Serial modem inlet is not started for the test host.");
-            return;
-        }
-
-        var portName = (configured.PortName ?? "").Trim();
-        if (portName.Length == 0)
-        {
-            _phase = "misconfigured";
-            _note = "Serial modem is enabled but SerialModem:PortName is empty.";
-            logger.LogWarning("Serial modem is enabled but SerialModem:PortName is empty.");
-            return;
-        }
-
+        var portName = configured.PortName!;
         var nccPort = configured.NccPort;
-        if (int.TryParse(Environment.GetEnvironmentVariable("COINLINE_NCC_PORT"), out var ncc) && ncc is > 0 and < 65536)
-            nccPort = ncc;
-        var nccHost = string.IsNullOrWhiteSpace(configured.NccHost) ? "127.0.0.1" : configured.NccHost.Trim();
+        var nccHost = configured.NccHost;
 
         _portName = portName;
         _baudRate = configured.BaudRate;
@@ -88,7 +84,10 @@ public sealed class SerialAtModemService(
         {
             try
             {
-                await RunPortAsync(portName, configured.BaudRate, nccHost, nccPort, stoppingToken);
+                _errorKind = null;
+                _phase = "opening";
+                _note = $"Opening {portName} at {configured.BaudRate} baud.";
+                await RunPortAsync(configured, nccHost, nccPort, stoppingToken);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
             {
@@ -97,6 +96,7 @@ public sealed class SerialAtModemService(
             catch (Exception ex)
             {
                 _phase = "retrying";
+                _errorKind = ClassifyPortError(ex, portName);
                 _note = $"Serial modem on {portName} stopped; retrying. {ex.Message}";
                 logger.LogWarning(ex, "Serial modem on {Port} stopped; retrying in 5s.", portName);
                 try
@@ -118,17 +118,27 @@ public sealed class SerialAtModemService(
         _note = "Serial modem inlet stopped.";
     }
 
-    private async Task RunPortAsync(string portName, int baud, string nccHost, int nccPort, CancellationToken ct)
+    private static string ClassifyPortError(Exception error, string device)
     {
-        using var port = new SerialPort(portName, baud, Parity.None, 8, StopBits.One)
+        if (error is FileNotFoundException or DirectoryNotFoundException) return "unavailable";
+        // The Unix serial provider can wrap ENOENT as UnauthorizedAccessException.
+        // A passive stat distinguishes absence without opening another device.
+        if (!OperatingSystem.IsWindows() && error is UnauthorizedAccessException or IOException)
         {
-            NewLine = "\r",
-            DtrEnable = true,
-            RtsEnable = true,
-            ReadTimeout = 500,
-            WriteTimeout = 2000
-        };
+            try { _ = File.GetAttributes(device); }
+            catch (Exception absent) when (absent is FileNotFoundException or DirectoryNotFoundException) { return "unavailable"; }
+            catch (Exception inaccessible) when (inaccessible is UnauthorizedAccessException or IOException) { }
+        }
+        return error switch { UnauthorizedAccessException => "access-denied-or-in-use", IOException => "serial-io-error", _ => "serial-error" };
+    }
+
+    private async Task RunPortAsync(SerialModemConfiguration configured, string nccHost, int nccPort, CancellationToken ct)
+    {
+        var portName = configured.PortName!;
+        using var port = configured.CreatePort();
         port.Open();
+        _phase = "watching";
+        _note = $"Watching {portName} at {configured.BaudRate} baud. Answered calls go to {nccHost}:{nccPort}.";
         port.DiscardInBuffer();
         port.WriteLine("ATZ");
         await Task.Delay(300, ct);
@@ -328,6 +338,10 @@ public sealed class SerialModemOptions
     public int BaudRate { get; set; } = 115200;
     public string NccHost { get; set; } = "127.0.0.1";
     public int NccPort { get; set; } = 4000;
+    public string FlowControl { get; set; } = "none";
+    public bool DtrEnable { get; set; } = true;
+    public bool RtsEnable { get; set; } = true;
+    public string? SettingsPath { get; set; }
 }
 
 public sealed class SerialModemSnapshot
@@ -342,4 +356,5 @@ public sealed class SerialModemSnapshot
     public int ActiveBridges { get; init; }
     public string Phase { get; init; } = "off";
     public string Note { get; init; } = "";
+    public string? ErrorKind { get; init; }
 }
