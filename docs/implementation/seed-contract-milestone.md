@@ -19,6 +19,12 @@ CoinLine's supported runtime migration remains A0. Candidate freeze follows A1 a
 
 ## Startup producer and branch inventory
 
+The seed apply command uses the ordinary baseline-history guard. A connection-scoped advisory lock covers that guard and migrations before the existing import transaction and transaction-scoped lock. Migrations retain their own transaction handling. Foreign migration histories refuse before schema changes. Imported `DateTime` values must use canonical UTC strings ending in `Z`, including on repeat apply; explicit offsets such as `+00:00`, missing zones and malformed values refuse with the entity and field name before mutating import SQL. Input JSON and its digest are preserved rather than normalized.
+
+Only the seed apply context sets a maximum batch size of 100 modification commands. Imports retain one transaction and the two dependency-ordered saves needed for the published-rate reference. Ordinary API contexts keep their existing provider settings. Binary export checks the length and SHA-256 of every existing digest-named payload before reuse. New payloads are flushed in private temporary files and published by a same-directory rename without overwriting an existing file. A failed publication preserves existing data and removes only its own temporary file.
+
+These corrections are under qualification in [PR #246](https://github.com/andrew867/CoinLine/pull/246); the earlier milestone results above retain their original source scope.
+
 | Producer | Reachable conditions and effect | Coverage |
 | --- | --- | --- |
 | Operator bootstrap | Development plus demo creates its development user once; explicit production bootstrap creates the named administrator only when needed; retired credential requires replacement and session revocation | Existing `OperatorSecurityTests`; detached contract uses its declared named operator |
