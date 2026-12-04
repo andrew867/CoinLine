@@ -76,15 +76,24 @@ public static class SeedContractService
         if (current.Count != 0) throw new InvalidOperationException("First seed apply requires an empty independent database.");
         if (manifest.Records.Count == 0)
         {
+            evidence.Require("InteractiveProvisioner");
             await evidence.RunAsync(db, "InteractiveProvisioner", () => provisionLogin(ct), ct);
             await SeedData.EnsureSeedAsync(db, manifest.EnableDemoData, ct, evidence);
             if (manifest.EnableDemoData && manifest.DemoBundleDirectory != null)
+            {
+                evidence.Require("DemoConfigurationSeed");
                 await evidence.RunAsync(db, "DemoConfigurationSeed", () => DemoConfigurationSeed.EnsureAsync(db,
                     Path.Combine(packageRoot, manifest.DemoBundleDirectory), ct), ct);
-            if (starters != null) await evidence.RunAsync(db, "CompleteStarterSeed", () => CompleteStarterSeed.ApplyAsync(db, starters, ct), ct);
+            }
+            if (starters != null)
+            {
+                evidence.Require("CompleteStarterSeed");
+                await evidence.RunAsync(db, "CompleteStarterSeed", () => CompleteStarterSeed.ApplyAsync(db, starters, ct), ct);
+            }
         }
         else
         {
+            evidence.Require("GraphImport", "InteractiveProvisioner");
             await evidence.RunAsync(db, "GraphImport", () => SeedContractGraph.ImportAsync(db, manifest, packageRoot, ct), ct);
             var users = await db.OperatorAccounts.ToArrayAsync(ct);
             if (users.Length != 1 || users[0].Username != manifest.InteractiveUsername)

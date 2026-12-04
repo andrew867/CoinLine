@@ -45,11 +45,12 @@ def main():
             raise RuntimeError("The event-removal control reached its fixed deadline")
         path = output / (label + ".log")
         process = subprocess.Popen(command, cwd=cwd, env=env, stdout=subprocess.PIPE,
-                                   stderr=subprocess.STDOUT, start_new_session=True)
+                                   stderr=subprocess.PIPE, start_new_session=True)
         chunks = []
         try:
             with path.open("xb") as stream, selectors.DefaultSelector() as selector:
-                selector.register(process.stdout, selectors.EVENT_READ)
+                selector.register(process.stdout, selectors.EVENT_READ, True)
+                selector.register(process.stderr, selectors.EVENT_READ, False)
                 while selector.get_map():
                     if time.monotonic() >= deadline:
                         raise RuntimeError("A bounded event-removal command exceeded its deadline")
@@ -62,7 +63,8 @@ def main():
                         if console_bytes > (2 * 1024 * 1024 if cleanup else 1792 * 1024):
                             raise RuntimeError("The event-removal control exceeded its aggregate 2 MiB console cap")
                         stream.write(data)
-                        chunks.append(data)
+                        if key.data:
+                            chunks.append(data)
                 code = process.wait(timeout=max(0.1, deadline - time.monotonic()))
         finally:
             if process.poll() is None:
@@ -73,8 +75,11 @@ def main():
                     os.killpg(process.pid, signal.SIGKILL)
                     process.wait(timeout=5)
             process.stdout.close()
+            process.stderr.close()
         raw = b"".join(chunks)
-        commands.append({"label": label, "exitCode": code, "bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest()})
+        combined = path.read_bytes()
+        commands.append({"label": label, "exitCode": code, "bytes": len(combined), "sha256": hashlib.sha256(combined).hexdigest(),
+                         "stdoutBytes": len(raw), "stdoutSha256": hashlib.sha256(raw).hexdigest()})
         if check and code != 0:
             raise RuntimeError("The event-removal command failed: " + label)
         return code, raw
@@ -168,7 +173,7 @@ def main():
             if not result["acceptedMissingProducerEvent"] or result["actualDlogCatalogueRowsWithoutEvent"] <= 0:
                 raise RuntimeError("The isolated fixture did not exercise the intended missing-event boundary")
             raise RuntimeError("The actual seed workflow accepted a missing producer event after lock regeneration")
-        if b"Missing required seed producer observation: DlogMessageTypes" not in raw:
+        if b"Missing required seed producer observation: DlogMessageTypes" not in (output / "actual-missing-emitter-apply.log").read_bytes():
             raise RuntimeError("The negative workflow refused for a different reason")
         _, counts = run(["docker", "exec", postgres, "psql", "-XAtq", "-U", "coinline", "-d", "coinline", "-c",
                          "SELECT (SELECT count(*) FROM \"Customers\"),(SELECT count(*) FROM \"DlogMessageTypes\"),(SELECT count(*) FROM \"OperatorAccounts\"),(SELECT count(*) FROM \"AuditEvents\" WHERE \"Category\" IN ('seed-contract','seed-execution'));"], "persisted-business-counts")

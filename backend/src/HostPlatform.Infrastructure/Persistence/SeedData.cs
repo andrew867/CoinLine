@@ -12,6 +12,8 @@ public static class SeedData
     public static async Task EnsureSeedAsync(HostPlatformDbContext db, bool enableDemoData = true, CancellationToken ct = default,
         SeedExecutionEvidence? evidence = null)
     {
+        evidence?.Require("DlogMessageTypes", "CraftCommandTypes", "CloseDemoSession",
+            "MaintenanceExampleCatalogue", "CardCatalogueAndBalances");
         Task Observe(string id, Func<Task> action) => evidence == null ? action() : evidence.RunAsync(db, id, action, ct);
         await Observe("DlogMessageTypes", () => EnsureDlogMessageTypesAsync(db, ct, evidence));
         await Observe("CraftCommandTypes", () => EnsureCraftCommandTypesSeedAsync(db, ct, evidence));
@@ -28,6 +30,7 @@ public static class SeedData
 
         if (!enableDemoData)
         {
+            evidence?.Require("RatingRepair");
             await Observe("RatingRepair", () => EnsureRatingSeedAsync(db, ct, evidence));
             await Observe("CardCatalogueAndBalances", () => EnsureCardSeedAsync(db, ct, evidence));
             return;
@@ -36,12 +39,14 @@ public static class SeedData
         var hadCustomers = await db.Customers.AnyAsync(ct);
         if (hadCustomers)
         {
+            evidence?.Require("RatingRepair", "LabInstallSetAndAssignment");
             await Observe("RatingRepair", () => EnsureRatingSeedAsync(db, ct, evidence));
             await Observe("CardCatalogueAndBalances", () => EnsureCardSeedAsync(db, ct, evidence));
             await Observe("LabInstallSetAndAssignment", () => EnsureLabInstallSetAsync(db, ct, evidence));
             return;
         }
 
+        evidence?.Require("FleetAndHistory", "LabInstallSetAndAssignment");
         await Observe("FleetAndHistory", () => CreateFleetAndHistoryAsync(db, ct));
         await Observe("CardCatalogueAndBalances", () => EnsureCardSeedAsync(db, ct, evidence));
         await Observe("LabInstallSetAndAssignment", () => EnsureLabInstallSetAsync(db, ct, evidence));
