@@ -48,6 +48,29 @@ public sealed class Bell202AndG711Tests
     }
 
     [Fact]
+    public void Pending_transmit_remains_true_until_the_last_queued_stop_bit_is_rendered()
+    {
+        var payload = new byte[] { 0x02, 0x00, 0x41, 0xff, 0x7f, 0x55, 0x10, 0x03 };
+        var tx = new Bell202Link();
+        var rx = new Bell202Link();
+        var actual = new List<byte>();
+        Assert.False(tx.HasPendingTransmit);
+        tx.Queue(payload);
+        Assert.True(tx.HasPendingTransmit);
+        var limit = (int)Math.Ceiling((Bell202Link.LeadingMarkBits + payload.Length * 10) * Bell202Link.SamplesPerBit) + 1;
+        var rendered = 0;
+        while (tx.HasPendingTransmit)
+        {
+            Assert.True(rendered++ < limit);
+            actual.AddRange(rx.Push(tx.Render(1)));
+        }
+        Assert.InRange(rendered, limit - 2, limit);
+        // The receive filter needs idle samples after the transmitted stop bit.
+        actual.AddRange(rx.Push(tx.Render(16)));
+        Assert.Equal(payload, actual);
+    }
+
+    [Fact]
     public void Minimodem_decodes_the_same_bell202_wav_when_it_is_installed()
     {
         var bin = MinimodemTool.Find();

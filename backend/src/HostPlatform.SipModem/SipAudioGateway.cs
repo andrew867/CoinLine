@@ -62,6 +62,15 @@ public sealed class SipAudioGateway : IAsyncDisposable
             throw new InvalidOperationException("SipModem:BindAddress must be a numeric IP address.");
         _bindAddress = bindAddress;
         _transport = new SIPTransport();
+        _transport.CustomiseResponseHeader = (_, _, response) =>
+        {
+            if (response.Status == SIPResponseStatusCodesEnum.Ok && response.Header.CSeqMethod == SIPMethodsEnum.INVITE)
+            {
+                foreach (var contact in response.Header.Contact ?? [])
+                    if (string.IsNullOrEmpty(contact.ContactURI.User)) contact.ContactURI.User = "ncc";
+            }
+            return response.Header;
+        };
         var channel = new SIPUDPChannel(new IPEndPoint(_bindAddress, _options.SipPort));
         _transport.AddSIPChannel(channel);
         SipPort = channel.ListeningSIPEndPoint.GetIPEndPoint().Port;
@@ -256,18 +265,26 @@ public sealed class SipAudioGateway : IAsyncDisposable
     private async Task PumpToPhoneAsync(ActiveCall call)
     {
         var scratch = new byte[256];
+        Task<int>? read = null;
         try
         {
+            read = call.Stream.ReadAsync(scratch, call.Stopped.Token).AsTask();
+            var peerClosed = false;
             while (!call.Stopped.IsCancellationRequested)
             {
-                if (call.Stream.DataAvailable)
+                if (!peerClosed && read.IsCompleted)
                 {
-                    var n = await call.Stream.ReadAsync(scratch, call.Stopped.Token);
+                    var n = await read;
                     if (n > 0)
+                    {
                         call.ToPhone.Queue(scratch.AsSpan(0, n));
+                        read = call.Stream.ReadAsync(scratch, call.Stopped.Token).AsTask();
+                    }
                     else
-                        break;
+                        peerClosed = true;
                 }
+
+                if (peerClosed && !call.ToPhone.HasPendingTransmit) break;
 
                 var samples = call.ToPhone.Render(160);
                 var encoded = new byte[samples.Length];
@@ -287,6 +304,15 @@ public sealed class SipAudioGateway : IAsyncDisposable
         catch (Exception ex)
         {
             _logger.LogDebug(ex, "SIP audio toward the phone stopped for {CallId}.", call.CallId);
+        }
+        finally
+        {
+            await CloseCallAsync(call.CallId);
+            if (read != null)
+            {
+                try { await read; }
+                catch (Exception ex) when (ex is OperationCanceledException or IOException or ObjectDisposedException) { }
+            }
         }
     }
 
