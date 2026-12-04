@@ -35,12 +35,15 @@ public sealed class PostgresSipNativeAdapterTests
         reserve.Start();
         var nccPort = ((IPEndPoint)reserve.LocalEndpoint).Port;
         reserve.Stop();
+        var apiKey = Guid.NewGuid().ToString("N");
         await using var factory = new WebApplicationFactory<Program>().WithWebHostBuilder(web => web.UseEnvironment("Production")
             .UseSetting("Security:OperatorTokenKey", TestOperatorAuthentication.SigningKey)
+            .UseSetting("Security:Mode", "ApiKey").UseSetting("Security:ApiKeys:0", apiKey)
             .UseSetting("ConnectionStrings:Default", Environment.GetEnvironmentVariable(PostgresIntegrationFact.ConnectionVariable))
             .UseSetting("Platform:Seed:EnableDemoData", "false").UseSetting("Observability:MetricsEnabled", "false")
             .UseSetting("Ncc:Listen", "1").UseSetting("Ncc:Port", nccPort.ToString()));
         using var client = TestOperatorAuthentication.CreateAuthenticatedClient(factory);
+        client.DefaultRequestHeaders.Add("X-API-Key", apiKey);
         var customer = new Customer { Name = "Transport fixture", Code = Guid.NewGuid().ToString("N")[..8] };
         var site = new Site { Name = "Transport fixture", Code = Guid.NewGuid().ToString("N")[..8], Customer = customer };
         var terminal = new Terminal { Site = site, DisplayName = "Native adapter fixture", TerminalIdHex = Guid.NewGuid().ToString("N")[..10].ToUpperInvariant() };
@@ -122,7 +125,10 @@ public sealed class PostgresSipNativeAdapterTests
             }
             var actualToHost = request.Concat(clear).ToArray();
             Assert.Equal(actualToHost, frames.Where(row => !row.SentByHost).SelectMany(row => row.RawBytes).ToArray());
-            Assert.Equal(actualFromHost, frames.Where(row => row.SentByHost).SelectMany(row => row.RawBytes).ToArray());
+            var sent = frames.Where(row => row.SentByHost).ToArray();
+            Assert.All(sent, row => Assert.Empty(row.RawBytes)); // Existing host captures retain metadata only.
+            Assert.Equal(actualFromHost.Count, sent.Sum(row => row.WireLength));
+            Assert.Equal(new byte?[] { ack.Control, end.Control }, sent.Select(row => row.LinkControl));
             Assert.All(frames.Where(row => !row.SentByHost), row => Assert.True(row.TerminalMatched));
             Assert.Equal(Hash(actualToHost), report.RootElement.GetProperty("directions").GetProperty("to_modem").GetProperty("sha256").GetString());
             Assert.Equal(Hash(actualFromHost.ToArray()), report.RootElement.GetProperty("directions").GetProperty("from_modem").GetProperty("sha256").GetString());
@@ -133,6 +139,7 @@ public sealed class PostgresSipNativeAdapterTests
                 sessionId = session.Id, session.Status, session.StartedAtUtc, session.EndedAtUtc, frameCount = frames.Length,
                 toNccBytes = actualToHost.Length, toNccSha256 = Hash(actualToHost), fromNccBytes = actualFromHost.Count,
                 fromNccSha256 = Hash(actualFromHost.ToArray()), nativeVersionPayloadSha256 = Hash(version),
+                hostDatabaseFrameCaptureRole = "Metadata only; strict actual peer wire decoding and adapter direction digests are separate byte evidence.",
                 adapterReportSha256 = Hash(await File.ReadAllBytesAsync(reportPath, deadline.Token)),
                 nativeMameApplicationExercised = false, physicalIoQualified = false, bell212aQualified = false
             }, new JsonSerializerOptions { WriteIndented = true }), deadline.Token);
