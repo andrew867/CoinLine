@@ -1,0 +1,28 @@
+# Backend seed delivery acceptance
+
+This ledger extends the [versioned seed contract milestone](seed-contract-milestone.md). It is not an alpha release declaration. Work proceeds in focused changes; native payment acceptance remains coordinated with the independent terminal owner.
+
+| ID | Required acceptance | State and evidence |
+| --- | --- | --- |
+| DISC-01 | Detect a new producer or branch even when it writes an already reviewed entity type | Nine focused tests passed locally and in hosted CI |
+| DISC-02 | Inventory registration, configuration and disabled branches; reject source drift without exposing literals | Regression cases and committed 462-file inventory passed locally and in hosted CI |
+| DISC-03 | Demonstrate rejection against the actual seed source, restore original bytes and reverify | Actual CLI rejected the added conditional Customer write, identified EnsureSeedAsync, restored exact bytes and verified clean locally and in hosted CI |
+| DISC-04 | Link the reviewed producer inventory to source revision, predicates, entity operations, stable membership, inputs and runtime execution/skip evidence | Existing startup inventory and graph reports cover part of this; full producer-level linkage remains pending |
+| RECIPE-01 | Product-supported noninteractive complete graphical, regional, GPM103 and runtime catalogue recipe | Pending; GUI instructions do not satisfy this requirement |
+| RECIPE-02 | Preserve every source record, relationship, lifecycle state and payload; stable logical/runtime mapping and repeat apply | Existing graph contract verified; complete recipe execution pending |
+| RECIPE-03 | Real empty-volume detached login, complete recipe apply, repeat, export and reimport | Original graph workflow verified; complete recipe pending |
+| BUNDLE-01 | Immutable complete bundle, checked manifest/digests and operator delivery mechanism | Complete local input validated separately; released delivery pending |
+| BUNDLE-02 | Public-safe metadata without dropping operational payloads or reference variants | Pending inventory of publication transforms; raw inputs retained separately |
+| PAY-01 | Genuine positive payment selection, authorization, debit and later reconciliation | Pending native acceptance with terminal owner; no claim from this milestone |
+
+The complete input has 70 manifest records, two numbering overlays and 20 default/reference draft sets. The original graph's 209 owned rows and eight short payloads do not represent that complete recipe. Demo must require the complete bundle rather than falling back to a smaller dataset or manual setup.
+
+Supported runtime migration remains A0. Freeze sequencing, recovery and the remaining release-profile checks remain independently gated. No shared deployment, terminal assignment or emulator execution is authorized by this ledger.
+
+## Discovery reproduction
+
+Run the nine focused cases with `dotnet test backend/tools/HostPlatform.Tools.SeedDiscovery.Tests -c Release`. Verify the committed lock using `dotnet run --project backend/tools/HostPlatform.Tools.SeedDiscovery -c Release -- verify . fixtures/seed-discovery/v1.lock.json`. Run the actual-source negative and restoration control with `python scripts/verify-seed-discovery.py`.
+
+All nine focused tests and the final CLI control passed locally with the current compact inventory. The negative control reported only the changed seed source and its fully qualified EnsureSeedAsync method, restored the exact source bytes and verified clean. It did not execute an application, migration or database seed. Windows commands used the required MINGW64 environment.
+
+Candidate `188adc7b` passed the [hosted discovery workflow](https://github.com/andrew867/CoinLine/actions/runs/46425265493), including all nine tests, clean inventory and actual-source negative/restoration control. The inherited [PostgreSQL and detached Compose acceptance](https://github.com/andrew867/CoinLine/actions/runs/46425265175) also passed both jobs. These are source and backend service results, not terminal or complete recipe acceptance. PR [#227](https://github.com/andrew867/CoinLine/pull/227) depends on #226.
