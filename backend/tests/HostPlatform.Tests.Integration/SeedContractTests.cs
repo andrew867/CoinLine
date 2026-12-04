@@ -1,4 +1,7 @@
 using System.Text.Json;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using HostPlatform.Api.Security;
 using HostPlatform.Domain;
 using HostPlatform.Infrastructure;
@@ -11,6 +14,69 @@ namespace HostPlatform.Tests.Integration;
 [Collection("PostgreSQL integration")]
 public sealed class SeedContractTests
 {
+    [PostgresIntegrationFact]
+    public async Task Export_refuses_existing_truncated_or_corrupt_digest_named_payloads_without_overwriting_them()
+    {
+        await using var source = await Harness.CreateAsync();
+        await source.Apply(new());
+        var first = Path.Combine(source.Directory, "complete-export");
+        await SeedContractService.ExportAsync(source.Db, first);
+        var manifest = SeedContractFiles.ReadManifest(first);
+        var binary = manifest.Records.SelectMany(row => row.Binaries.Values).First(row => row.Length > 1);
+        var original = File.ReadAllBytes(Path.Combine(first, binary.File));
+        foreach (var truncate in new[] { true, false })
+        {
+            var destination = Path.Combine(source.Directory, truncate ? "truncated-export" : "corrupt-export");
+            Directory.CreateDirectory(Path.Combine(destination, "payloads"));
+            var path = Path.Combine(destination, binary.File);
+            var broken = truncate ? original[..(original.Length / 2)] : original.ToArray();
+            if (!truncate) broken[0] ^= 1;
+            File.WriteAllBytes(path, broken);
+            var error = await Record.ExceptionAsync(() => SeedContractService.ExportAsync(source.Db, destination));
+            Assert.True(error is InvalidOperationException,
+                "Export must refuse an existing invalid digest-named payload. Actual: " + error);
+            Assert.Contains(truncate ? "length mismatch" : "digest mismatch", error.Message);
+            Assert.False(File.Exists(Path.Combine(destination, "manifest.json")));
+            Assert.Equal(broken, File.ReadAllBytes(path));
+        }
+    }
+
+    [PostgresIntegrationFact]
+    public async Task Apply_command_refuses_foreign_migration_history_before_creating_or_changing_tables()
+    {
+        foreach (var conflictingTable in new[] { false, true })
+        {
+            await using var target = await Harness.CreateAsync(initializeModel: false);
+            await target.Db.Database.ExecuteSqlRawAsync("""
+                CREATE TABLE "__EFMigrationsHistory" ("MigrationId" varchar(150) PRIMARY KEY, "ProductVersion" varchar(32) NOT NULL);
+                INSERT INTO "__EFMigrationsHistory" VALUES ('20000101000000_ForeignHistory', '9.0.1');
+                """);
+            if (conflictingTable)
+                await target.Db.Database.ExecuteSqlRawAsync("CREATE TABLE \"TableDefinitions\" (\"LegacyMarker\" integer NOT NULL); INSERT INTO \"TableDefinitions\" VALUES (73);");
+            var tablesBefore = await Tables(target);
+            var input = Path.Combine(target.Directory, "input");
+            Directory.CreateDirectory(input);
+            File.WriteAllText(Path.Combine(input, "manifest.json"), SeedContractJson.Serialize(new SeedContractManifest()));
+            await using var app = CommandApp(target, input, Path.Combine(target.Directory, "receipts"));
+            var error = await Record.ExceptionAsync(() => SeedContractCommand.RunAsync(app));
+            Assert.True(error is InvalidOperationException,
+                "Apply must use the baseline history refusal before migrating. Actual: " + error);
+            var validation = Assert.IsType<InvalidOperationException>(error);
+            Assert.Contains("legacy database migration history", validation.Message);
+            Assert.Equal(tablesBefore, await Tables(target));
+            var history = await target.Db.Database.GetAppliedMigrationsAsync();
+            Assert.Equal(["20000101000000_ForeignHistory"], history);
+            if (conflictingTable)
+            {
+                await using var command = target.Db.Database.GetDbConnection().CreateCommand();
+                await target.Db.Database.OpenConnectionAsync();
+                command.CommandText = "SELECT \"LegacyMarker\" FROM \"TableDefinitions\"";
+                Assert.Equal(73, await command.ExecuteScalarAsync());
+                await target.Db.Database.CloseConnectionAsync();
+            }
+        }
+    }
+
     [PostgresIntegrationFact]
     public async Task Imported_noncanonical_utc_is_rejected_before_database_changes()
     {
@@ -280,6 +346,27 @@ public sealed class SeedContractTests
         Assert.Throws<InvalidOperationException>(() => SeedContractFiles.ReadBinary(Path.GetTempPath(), new("../outside",1,new string('a',64))));
     }
 
+    private static WebApplication CommandApp(Harness target, string input, string receipts)
+    {
+        var builder = WebApplication.CreateBuilder();
+        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["seed-command"] = "apply", ["seed-directory"] = input, ["seed-receipts"] = receipts
+        });
+        builder.Services.AddDbContext<HostPlatformDbContext>(options => options.UseNpgsql(target.Db.Database.GetConnectionString()));
+        return builder.Build();
+    }
+
+    private static async Task<string[]> Tables(Harness target)
+    {
+        await using var command = new NpgsqlCommand("SELECT table_name FROM information_schema.tables WHERE table_schema=@schema ORDER BY table_name", target.Control);
+        command.Parameters.AddWithValue("schema", target.Schema);
+        await using var reader = await command.ExecuteReaderAsync();
+        var names = new List<string>();
+        while (await reader.ReadAsync()) names.Add(reader.GetString(0));
+        return names.ToArray();
+    }
+
     private static void Copy(string source, string target)
     {
         Directory.CreateDirectory(target);
@@ -293,7 +380,7 @@ public sealed class SeedContractTests
         public required NpgsqlConnection Control { get; init; }
         public required string Schema { get; init; }
         public required string Directory { get; init; }
-        public static async Task<Harness> CreateAsync()
+        public static async Task<Harness> CreateAsync(bool initializeModel = true)
         {
             var cs = Environment.GetEnvironmentVariable(PostgresIntegrationFact.ConnectionVariable)!;
             var control = new NpgsqlConnection(cs);
@@ -302,13 +389,14 @@ public sealed class SeedContractTests
             await using (var command = new NpgsqlCommand($"CREATE SCHEMA {schema}",control)) await command.ExecuteNonQueryAsync();
             var connection = new NpgsqlConnectionStringBuilder(cs) { SearchPath = schema };
             var db = new HostPlatformDbContext(new DbContextOptionsBuilder<HostPlatformDbContext>().UseNpgsql(connection.ConnectionString).Options);
-            await db.Database.OpenConnectionAsync();
-            await using (var initialize = db.Database.GetDbConnection().CreateCommand())
+            if (initializeModel)
             {
+                await db.Database.OpenConnectionAsync();
+                await using var initialize = db.Database.GetDbConnection().CreateCommand();
                 initialize.CommandText = db.Database.GenerateCreateScript();
                 await initialize.ExecuteNonQueryAsync();
+                await db.Database.CloseConnectionAsync();
             }
-            await db.Database.CloseConnectionAsync();
             var directory = Path.Combine(Path.GetTempPath(),"coinline-seed-contract",Guid.NewGuid().ToString("N"));
             System.IO.Directory.CreateDirectory(directory);
             return new() { Db=db, Control=control, Schema=schema, Directory=directory };
