@@ -67,5 +67,13 @@ it('does not infer ShadyBank capture or binding count from an older host', async
     physicalCardWritesDisabled: true })
   render(<RuntimeCardAuthorizationStatus />)
   expect(await screen.findByText(/ShadyBank authorization configured/)).toBeVisible()
-  expect(screen.getAllByText('Not reported by this host')).toHaveLength(2)
+  expect(screen.getAllByText('Not reported by this host')).toHaveLength(3)
+})
+
+it('reports zero-charge recovery independently of capture', async () => {
+  vi.mocked(apiGet).mockResolvedValueOnce({ runtimeAuthorizationProviderRegistered: true, shadyBankAuthorizationEnabled: true,
+    shadyBankCaptureEnabled: false, shadyBankZeroChargeReleaseEnabled: true, physicalCardWritesDisabled: true })
+  render(<RuntimeCardAuthorizationStatus />)
+  expect(await screen.findByText('Enabled for matched zero-charge uploads on explicit bindings.')).toBeVisible()
+  expect(screen.getByText('Disabled. An approved authorization does not post a purchase.')).toBeVisible()
 })

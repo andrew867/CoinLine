@@ -36,6 +36,25 @@ it('renders redacted request structure and a useful malformed result without imp
   expect(screen.getByText('No payment transactions recorded.')).toBeVisible()
 })
 
+it('shows a reservation release separately from a reported charge and purchase', async () => {
+  consoleSession.save('fixture', '', undefined, 'Operator', { 'card-transactions': 1 })
+  vi.mocked(apiGet).mockImplementation(async path => path.endsWith('merchant-captures') ? [
+    { id: 'release-fixture', terminalId: 'fixture-phone', terminalDisplayName: 'Synthetic phone',
+      uploadBatchId: 'cdr-zero', authorizationDecisionId: 'auth-zero', callSequence: 81,
+      callStartedAtUtc: '2026-01-01T12:00:00Z', durationSeconds: 10, amountUsd: 0.05,
+      operation: 1, status: 3, lastResult: 'released_voided', attemptCount: 2, postedAtUtc: null,
+      releasedAtUtc: '2026-01-01T12:00:30Z' },
+  ] as never : [] as never)
+  render(<MemoryRouter><PaymentTransactionsPage /></MemoryRouter>)
+  const receipts = await screen.findByRole('region', { name: 'ShadyBank payment receipts' })
+  expect(within(receipts).getByText('Reservation released')).toBeVisible()
+  expect(within(receipts).getByText('Verified release receipt')).toBeVisible()
+  expect(within(receipts).getByText('Reservation release, reported charge USD 0.00')).toBeVisible()
+  expect(within(receipts).getByText(/Release release-fixture/)).toBeVisible()
+  expect(within(receipts).queryByText('Posted by ShadyBank')).not.toBeInTheDocument()
+  expect(screen.getByText('No payment transactions recorded.')).toBeVisible()
+})
+
 it('shows ShadyBank authorization evidence separately from posted payments', async () => {
   consoleSession.save('fixture', '', undefined, 'Operator', { 'card-transactions': 1 })
   vi.mocked(apiGet).mockImplementation(async path => path.endsWith('authorization-attempts') ? [{

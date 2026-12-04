@@ -8,6 +8,7 @@ type State = {
   shadyBankAuthorizationEnabled?: boolean
   shadyBankRouteBindingCount?: number
   shadyBankCaptureEnabled?: boolean
+  shadyBankZeroChargeReleaseEnabled?: boolean
   physicalCardWritesDisabled: boolean
 }
 
@@ -45,6 +46,8 @@ export function RuntimeCardAuthorizationStatus() {
           <dd style={{ margin: 0 }}>{typeof state.shadyBankRouteBindingCount === 'number' ? `${state.shadyBankRouteBindingCount} configured terminal/route binding${state.shadyBankRouteBindingCount === 1 ? '' : 's'}` : 'Not reported by this host'}</dd>
           <dt>Uploaded CDR capture</dt>
           <dd style={{ margin: 0 }}>{state.shadyBankCaptureEnabled === true ? 'Enabled for explicitly qualified bindings. Authorization and capture remain separate.' : state.shadyBankCaptureEnabled === false ? 'Disabled. An approved authorization does not post a purchase.' : 'Not reported by this host'}</dd>
+          <dt>Zero-charge recovery</dt>
+          <dd style={{ margin: 0 }}>{state.shadyBankZeroChargeReleaseEnabled === true ? 'Enabled for matched zero-charge uploads on explicit bindings.' : state.shadyBankZeroChargeReleaseEnabled === false ? 'Disabled. No zero-charge release is requested.' : 'Not reported by this host'}</dd>
         </dl>
       )}
     </section>
