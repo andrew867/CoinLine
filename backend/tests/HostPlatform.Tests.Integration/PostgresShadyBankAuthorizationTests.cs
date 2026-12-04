@@ -6,7 +6,6 @@ using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
-using HostPlatform.Api.Hosting;
 using HostPlatform.Domain;
 using HostPlatform.Infrastructure.Persistence;
 using HostPlatform.Protocols.Dlog;
@@ -655,14 +654,11 @@ public sealed class PostgresShadyBankAuthorizationTests
             await using var scope = host.Services.CreateAsyncScope();
             var db = scope.ServiceProvider.GetRequiredService<HostPlatformDbContext>();
             if (!await db.NccSessions.AnyAsync(s => s.TerminalId == terminal.Id && s.Status == NccSessionStatus.Active, closedDeadline.Token))
-            {
-                var coordinator = scope.ServiceProvider.GetRequiredService<ShadyBankCaptureCoordinator>();
-                await coordinator.PrepareRecentAsync(closedDeadline.Token);
-                await coordinator.DispatchDueAsync(closedDeadline.Token);
                 break;
-            }
             await Task.Delay(50, closedDeadline.Token);
         }
+        var firstReleaseDeadline = DateTime.UtcNow.AddSeconds(12);
+        while (bank.ReleaseRequests.IsEmpty && DateTime.UtcNow < firstReleaseDeadline) await Task.Delay(100);
         // This assertion exposes the missing lifecycle consumer before waiting for its retry.
         Assert.NotEmpty(bank.ReleaseRequests);
         using var receiptDeadline = new CancellationTokenSource(TimeSpan.FromSeconds(45));
