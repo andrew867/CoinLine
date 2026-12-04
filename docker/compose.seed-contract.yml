@@ -1,0 +1,106 @@
+# Independent backend acceptance project, with named storage separate from any running Manager.
+x-seed-environment: &seed-environment
+  ASPNETCORE_ENVIRONMENT: Production
+  COINLINE_OPERATOR_TOKEN_KEY: ${COINLINE_OPERATOR_TOKEN_KEY:?Configure an independent seed acceptance signing key}
+  COINLINE_API_KEYS: ${COINLINE_SEED_API_KEY:?Configure an independent API key}
+  ConnectionStrings__Default: Host=postgres;Port=5432;Database=coinline;Username=coinline;Password=${COINLINE_SEED_DB_PASSWORD:?Configure an independent database password}
+  Platform__Seed__EnableDemoData: "true"
+  SipModem__Enabled: "false"
+  COINLINE_NCC_LISTEN: "0"
+  Logging__LogLevel__Default: Warning
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: coinline
+      POSTGRES_USER: coinline
+      POSTGRES_PASSWORD: ${COINLINE_SEED_DB_PASSWORD:?Configure an independent database password}
+    volumes:
+      - database:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U coinline -d coinline"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+  seed:
+    image: coinline-seed-contract-acceptance
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.api
+    environment: *seed-environment
+    command: ["--seed-command", "apply", "--seed-directory", "/seed-input", "--seed-receipts", "/var/coinline/payloads/seed/receipts"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - ../fixtures/seeds/coinline-v1:/seed-input:ro
+      - state:/var/coinline/payloads
+  api:
+    image: coinline-seed-contract-acceptance
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.api
+    environment:
+      <<: *seed-environment
+      ASPNETCORE_URLS: http://0.0.0.0:5006
+    depends_on:
+      seed:
+        condition: service_completed_successfully
+    ports:
+      - "127.0.0.1:${COINLINE_SEED_API_PORT:-15006}:5006"
+    volumes:
+      - state:/var/coinline/payloads
+  verifier:
+    image: python:3.12-slim
+    profiles: ["verify"]
+    entrypoint: ["python", "/verify/verify-seed-contract.py"]
+    environment:
+      COINLINE_SEED_API_URL: http://api:5006
+      COINLINE_SEED_API_KEY: ${COINLINE_SEED_API_KEY:?Configure an independent API key}
+    depends_on:
+      api:
+        condition: service_started
+    volumes:
+      - ../scripts/verify-seed-contract.py:/verify/verify-seed-contract.py:ro
+      - state:/var/coinline/payloads
+  restore-postgres:
+    profiles: ["restore"]
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: coinline
+      POSTGRES_USER: coinline
+      POSTGRES_PASSWORD: ${COINLINE_SEED_DB_PASSWORD:?Configure an independent database password}
+    volumes:
+      - restore-database:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U coinline -d coinline"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+  restore-seed:
+    profiles: ["restore"]
+    image: coinline-seed-contract-acceptance
+    environment:
+      <<: *seed-environment
+      ConnectionStrings__Default: Host=restore-postgres;Port=5432;Database=coinline;Username=coinline;Password=${COINLINE_SEED_DB_PASSWORD:?Configure an independent database password}
+    command: ["--seed-command", "apply", "--seed-directory", "/var/coinline/payloads/seed/export", "--seed-receipts", "/var/coinline/payloads/seed/restored"]
+    depends_on:
+      restore-postgres:
+        condition: service_healthy
+    volumes:
+      - state:/var/coinline/payloads
+  restore-api:
+    profiles: ["restore"]
+    image: coinline-seed-contract-acceptance
+    environment:
+      <<: *seed-environment
+      COINLINE_OPERATOR_TOKEN_KEY: ${COINLINE_SEED_RESTORE_SIGNING_KEY:?Configure an independent restore signing key}
+      ASPNETCORE_URLS: http://0.0.0.0:5006
+      ConnectionStrings__Default: Host=restore-postgres;Port=5432;Database=coinline;Username=coinline;Password=${COINLINE_SEED_DB_PASSWORD:?Configure an independent database password}
+    depends_on:
+      restore-seed:
+        condition: service_completed_successfully
+volumes:
+  database:
+  state:
+  restore-database:

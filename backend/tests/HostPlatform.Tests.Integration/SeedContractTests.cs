@@ -1,0 +1,292 @@
+using System.Text.Json;
+using HostPlatform.Api.Security;
+using HostPlatform.Domain;
+using HostPlatform.Infrastructure;
+using HostPlatform.Infrastructure.Persistence;
+using Microsoft.EntityFrameworkCore;
+using Npgsql;
+
+namespace HostPlatform.Tests.Integration;
+
+[Collection("PostgreSQL integration")]
+public sealed class SeedContractTests
+{
+    [PostgresIntegrationFact]
+    public async Task Complete_startup_graph_exports_reimports_and_repeats_with_stable_logical_ids()
+    {
+        await using var first = await Harness.CreateAsync();
+        await using var second = await Harness.CreateAsync();
+        var manifest = new SeedContractManifest();
+        await first.Apply(manifest);
+        var before = await SeedContractService.ReportAsync(first.Db);
+        Assert.Empty(before.Drift);
+        Assert.Empty(before.UnownedRows);
+        Assert.Equal(SeedBankContract.Alpha1, before.Bank);
+        Assert.All(SeedContractGraph.IdentityFields.Keys, name => Assert.Contains(before.Mappings, row => row.Entity == name));
+        var baselineIds = before.Mappings.OrderBy(row => row.LogicalId).ToArray();
+        await first.Apply(manifest);
+        var repeated = await SeedContractService.ReportAsync(first.Db);
+        Assert.Empty(repeated.Drift);
+        Assert.Equal(baselineIds, repeated.Mappings.OrderBy(row => row.LogicalId));
+        var export = Path.Combine(first.Directory, "export");
+        await SeedContractService.ExportAsync(first.Db, export);
+        var exportText = File.ReadAllText(Path.Combine(export,"manifest.json"));
+        var exportWriteTime = File.GetLastWriteTimeUtc(Path.Combine(export,"manifest.json"));
+        await SeedContractService.ExportAsync(first.Db, export);
+        Assert.Equal(exportText,File.ReadAllText(Path.Combine(export,"manifest.json")));
+        Assert.Equal(exportWriteTime,File.GetLastWriteTimeUtc(Path.Combine(export,"manifest.json")));
+        var imported = SeedContractFiles.ReadManifest(export);
+        Assert.DoesNotContain("PasswordHash", File.ReadAllText(Path.Combine(export,"manifest.json")));
+        Assert.NotEmpty(imported.Records.SelectMany(row => row.Binaries.Values));
+        await second.Apply(imported, export);
+        var after = await SeedContractService.ReportAsync(second.Db);
+        Assert.Empty(after.Drift);
+        Assert.Equal(before.Mappings.Select(row => row.LogicalId), after.Mappings.Select(row => row.LogicalId));
+        Assert.Equal(before.Payloads, after.Payloads);
+        Assert.NotEqual(before.Mappings.First(row => row.Entity == nameof(Customer)).RuntimeId,
+            after.Mappings.First(row => row.Entity == nameof(Customer)).RuntimeId);
+        var firstRaw = await first.Db.TablePayloads.OrderBy(row => row.Sha256Hex).Select(row => row.RawContent).ToArrayAsync();
+        var secondRaw = await second.Db.TablePayloads.OrderBy(row => row.Sha256Hex).Select(row => row.RawContent).ToArrayAsync();
+        Assert.Equal(firstRaw.Select(Convert.ToHexString), secondRaw.Select(Convert.ToHexString));
+        Assert.Equal(await first.Db.CardAccounts.Select(row => row.Balance).ToArrayAsync(),
+            await second.Db.CardAccounts.Select(row => row.Balance).ToArrayAsync());
+        Assert.Equal(await first.Db.Customers.Select(row => new { row.CreatedAtUtc, row.UpdatedAtUtc, row.CreatedBy, row.UpdatedBy }).ToArrayAsync(),
+            await second.Db.Customers.Select(row => new { row.CreatedAtUtc, row.UpdatedAtUtc, row.CreatedBy, row.UpdatedBy }).ToArrayAsync());
+        await second.Apply(imported, export);
+        var changed = imported.Records.Single(row => row.Entity == nameof(Customer));
+        changed.Values["Name"] = JsonSerializer.SerializeToElement("Different input");
+        imported.RecordsSha256 = SeedContractJson.Hash(imported.Records);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => second.Apply(imported, export));
+        var descriptor = imported.Records.SelectMany(row => row.Binaries.Values).First(row => row.Length > 0);
+        var binaryPath = Path.Combine(export, descriptor.File);
+        var bytes = File.ReadAllBytes(binaryPath); bytes[0] ^= 1; File.WriteAllBytes(binaryPath, bytes);
+        Assert.Throws<InvalidOperationException>(() => SeedContractFiles.ReadManifest(export));
+    }
+
+    [PostgresIntegrationFact]
+    public async Task Demo_off_and_expanded_bundle_paths_are_exhaustively_owned_and_preserved()
+    {
+        await using var noDemo = await Harness.CreateAsync();
+        await noDemo.Apply(new() { EnableDemoData = false });
+        Assert.False(await noDemo.Db.Customers.AnyAsync());
+        Assert.Equal(6, await noDemo.Db.CardProducts.CountAsync());
+        Assert.Equal(3, await noDemo.Db.SmartcardTypes.CountAsync());
+        Assert.Empty((await SeedContractService.ReportAsync(noDemo.Db)).Payloads);
+        await noDemo.Apply(new() { EnableDemoData = false });
+        Assert.Empty((await SeedContractService.ReportAsync(noDemo.Db)).Drift);
+
+        await using var expanded = await Harness.CreateAsync();
+        var fixture = DemoConfigurationSeedTests.ExpandedFixture();
+        var root = Path.Combine(expanded.Directory, "input");
+        Directory.CreateDirectory(root);
+        // Reuse the same validated native importer fixture, with no private device material.
+        Copy(fixture.Directory, Path.Combine(root, "demo-bundle"));
+        var manifest = new SeedContractManifest { DemoBundleDirectory = "demo-bundle" };
+        await expanded.Apply(manifest, root);
+        var before = await SeedContractService.ReportAsync(expanded.Db);
+        Assert.Empty(before.UnownedRows);
+        Assert.True(before.Payloads.Length > 70);
+        await expanded.Apply(manifest, root);
+        Assert.Empty((await SeedContractService.ReportAsync(expanded.Db)).Drift);
+        await SeedContractService.ExportAsync(expanded.Db, Path.Combine(expanded.Directory,"export"));
+        var package = SeedContractFiles.ReadManifest(Path.Combine(expanded.Directory,"export"));
+        var hashes = package.Records.SelectMany(row => row.Binaries.Values).Select(row => row.Sha256).ToHashSet();
+        Assert.All(fixture.Expected.Values, raw => Assert.Contains(SeedContractFiles.Digest(raw), hashes));
+    }
+
+    [PostgresIntegrationFact]
+    public async Task Drift_is_reported_without_values_and_reapply_never_clobbers_business_or_unowned_rows()
+    {
+        await using var test = await Harness.CreateAsync();
+        await test.Apply(new());
+        var account = await test.Db.CardAccounts.SingleAsync();
+        account.CredentialTokenRef = "private-provider-reference";
+        await test.Db.SaveChangesAsync();
+        var privateChange = await SeedContractService.ReportAsync(test.Db);
+        Assert.Contains(privateChange.Drift, row => row.Status == "changed");
+        Assert.DoesNotContain("private-provider-reference",SeedContractJson.Serialize(privateChange));
+        account.Balance = 12.34m;
+        test.Db.TerminalEvents.Add(new() { TerminalId = account.TerminalId!.Value, EventType = "private-runtime-event",
+            PayloadJson = "{\"credential\":\"private-runtime-value\"}" });
+        await test.Db.SaveChangesAsync();
+        var report = await SeedContractService.ReportAsync(test.Db);
+        Assert.Contains(report.Drift, row => row.Status == "changed");
+        Assert.Equal(1, report.UnownedRows[nameof(TerminalEvent)]);
+        var text = SeedContractJson.Serialize(report);
+        foreach (var value in new[] { "private-provider-reference", "private-runtime-value", "private-runtime-event", "TEST-FIXTURE-TOKEN", "PasswordHash" })
+            Assert.DoesNotContain(value, text);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => test.Apply(new()));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => SeedContractService.ExportAsync(test.Db,Path.Combine(test.Directory,"bad")));
+        Assert.Equal(12.34m, (await test.Db.CardAccounts.SingleAsync()).Balance);
+    }
+
+    [PostgresIntegrationFact]
+    public async Task Existing_startup_repairs_and_skip_branches_preserve_operator_values()
+    {
+        await using var test = await Harness.CreateAsync();
+        await SeedData.EnsureSeedAsync(test.Db, true);
+        var customer = await test.Db.Customers.SingleAsync();
+        customer.Name = "Operator edited sample";
+        var description = await test.Db.FieldEventCodeSettings.FirstAsync();
+        description.Description = null;
+        var type = await test.Db.SmartcardTypes.SingleAsync(row => row.Code == "SC_GPM416");
+        type.Notes = "Operator supplied note";
+        var session = await test.Db.NccSessions.SingleAsync();
+        session.Status = NccSessionStatus.Active;
+        var plan = await test.Db.RatePlans.SingleAsync();
+        plan.PublishedVersionId = null;
+        await test.Db.SaveChangesAsync();
+        test.Db.RateRules.RemoveRange(test.Db.RateRules);
+        test.Db.DestinationPrefixes.RemoveRange(test.Db.DestinationPrefixes);
+        test.Db.TimeBands.RemoveRange(test.Db.TimeBands);
+        test.Db.Tariffs.RemoveRange(test.Db.Tariffs);
+        test.Db.DialedNumberClasses.RemoveRange(test.Db.DialedNumberClasses);
+        test.Db.CardBalances.RemoveRange(test.Db.CardBalances);
+        await test.Db.SaveChangesAsync();
+        test.Db.RatePlanVersions.RemoveRange(test.Db.RatePlanVersions);
+        test.Db.CardProducts.Remove(await test.Db.CardProducts.SingleAsync(row => row.Code == "PTN"));
+        test.Db.SmartcardTypes.Remove(await test.Db.SmartcardTypes.SingleAsync(row => row.Code == "PTN_SAMPLE"));
+        await test.Db.SaveChangesAsync();
+        var assignmentId = (await test.Db.TerminalTableAssignments.SingleAsync()).Id;
+        await SeedData.EnsureSeedAsync(test.Db, true);
+        Assert.Equal("Operator edited sample",customer.Name);
+        Assert.Null(description.Description);
+        Assert.Equal("Operator supplied note",type.Notes);
+        Assert.Equal(NccSessionStatus.Closed,session.Status);
+        Assert.Equal(4,await test.Db.RateRules.CountAsync());
+        Assert.Equal(5,await test.Db.DialedNumberClasses.CountAsync());
+        Assert.NotNull(plan.PublishedVersionId);
+        Assert.Equal(2,await test.Db.Tariffs.CountAsync());
+        Assert.Single(await test.Db.TimeBands.ToArrayAsync());
+        Assert.Equal(6,await test.Db.CardProducts.CountAsync());
+        Assert.Equal(3,await test.Db.SmartcardTypes.CountAsync());
+        Assert.Equal((await test.Db.CardAccounts.SingleAsync()).Balance,(await test.Db.CardBalances.SingleAsync()).Amount);
+        Assert.Equal(assignmentId,(await test.Db.TerminalTableAssignments.SingleAsync()).Id);
+        test.Db.TerminalTableAssignments.Remove(await test.Db.TerminalTableAssignments.SingleAsync());
+        await test.Db.SaveChangesAsync();
+        await SeedData.EnsureSeedAsync(test.Db, true);
+        Assert.Equal(2,await test.Db.TableSets.CountAsync());
+        Assert.Single(await test.Db.TerminalTableAssignments.ToArrayAsync());
+
+        await using var populated = await Harness.CreateAsync();
+        populated.Db.Customers.Add(new() { Code = "OWN", Name = "Existing customer" });
+        await populated.Db.SaveChangesAsync();
+        await SeedData.EnsureSeedAsync(populated.Db,true);
+        Assert.Single(await populated.Db.Customers.ToArrayAsync());
+        Assert.False(await populated.Db.Terminals.AnyAsync());
+        Assert.False(await populated.Db.RatePlans.AnyAsync());
+        Assert.False(await populated.Db.CardAccounts.AnyAsync());
+        Assert.False(await populated.Db.TerminalTableAssignments.AnyAsync());
+    }
+
+    [PostgresIntegrationFact]
+    public async Task First_apply_refuses_an_existing_unmarked_database_without_adding_seed_data()
+    {
+        await using var test = await Harness.CreateAsync();
+        var existing = new Customer { Code = "EXISTING", Name = "Existing operator data" };
+        test.Db.Add(existing);
+        await test.Db.SaveChangesAsync();
+        await Assert.ThrowsAsync<InvalidOperationException>(() => test.Apply(new()));
+        Assert.Equal(existing.Id, (await test.Db.Customers.SingleAsync()).Id);
+        Assert.False(await test.Db.OperatorAccounts.AnyAsync());
+        Assert.False(await test.Db.DlogMessageTypes.AnyAsync());
+        Assert.Null(await SeedContractService.FindAsync(test.Db, default));
+    }
+
+    [PostgresIntegrationFact]
+    public async Task Login_reset_changes_only_declared_credentials_and_session_generation_and_replays_once()
+    {
+        await using var test = await Harness.CreateAsync();
+        await test.Apply(new());
+        var before = await SeedContractService.ReportAsync(test.Db);
+        var original = JsonSerializer.Deserialize<SeedContractCommand.LoginReceipt>(
+            File.ReadAllText(Path.Combine(test.Directory,"login.json")), SeedContractJson.Options)!;
+        var user = await test.Db.OperatorAccounts.SingleAsync();
+        var userId = user.Id;
+        var originalHash = user.PasswordHash;
+        var originalGeneration = user.SessionGeneration;
+        var reset = Guid.NewGuid();
+        await SeedContractCommand.ResetAsync(test.Db, reset, test.Directory);
+        var replacement = JsonSerializer.Deserialize<SeedContractCommand.LoginReceipt>(
+            File.ReadAllText(Path.Combine(test.Directory,"login.json")), SeedContractJson.Options)!;
+        Assert.NotEqual(original.Password, replacement.Password);
+        Assert.False(OperatorPassword.Verify(original.Password,user.PasswordHash));
+        Assert.True(OperatorPassword.Verify(replacement.Password,user.PasswordHash));
+        Assert.Equal(userId,user.Id);
+        Assert.Equal(originalGeneration+1,user.SessionGeneration);
+        Assert.Empty((await SeedContractService.ReportAsync(test.Db)).Drift);
+        await SeedContractCommand.ResetAsync(test.Db, reset, test.Directory);
+        Assert.Equal(originalGeneration+1,user.SessionGeneration);
+        Assert.Equal(before.Payloads, (await SeedContractService.ReportAsync(test.Db)).Payloads);
+        await SeedContractCommand.ResetAsync(test.Db,Guid.NewGuid(),test.Directory);
+        await Assert.ThrowsAsync<InvalidOperationException>(() => SeedContractCommand.ResetAsync(test.Db,reset,test.Directory));
+    }
+
+    [Fact]
+    public void Package_digest_survives_json_dictionary_reconstruction_and_culture()
+    {
+        var record = new SeedEntityRecord { Entity = "Fixture", LogicalId = "fixture" };
+        record.Values["EPurseProfileId"] = JsonSerializer.SerializeToElement("synthetic-value");
+        record.Values["Enabled"] = JsonSerializer.SerializeToElement(true);
+        record.Values["Amount"] = JsonSerializer.SerializeToElement(0.03000m);
+        var manifest = new SeedContractManifest { Records = [record] };
+        manifest.RecordsSha256 = SeedContractJson.Hash(manifest.Records);
+        var json = SeedContractJson.Serialize(manifest);
+        var reconstructed = JsonSerializer.Deserialize<SeedContractManifest>(json,SeedContractJson.Options)!;
+        reconstructed.Validate();
+        Assert.Equal(manifest.RecordsSha256,SeedContractJson.Hash(reconstructed.Records));
+    }
+
+    [Fact]
+    public void Manifest_refuses_unknown_bank_contract_and_binary_mutation_before_apply()
+    {
+        var manifest = new SeedContractManifest { Bank = SeedBankContract.Alpha1 with { Commit = "different" } };
+        Assert.Throws<InvalidOperationException>(manifest.Validate);
+        Assert.Throws<InvalidOperationException>(() => SeedContractFiles.ReadBinary(Path.GetTempPath(), new("../outside",1,new string('a',64))));
+    }
+
+    private static void Copy(string source, string target)
+    {
+        Directory.CreateDirectory(target);
+        foreach (var file in System.IO.Directory.GetFiles(source)) File.Copy(file,Path.Combine(target,Path.GetFileName(file)));
+        foreach (var directory in System.IO.Directory.GetDirectories(source)) Copy(directory,Path.Combine(target,Path.GetFileName(directory)));
+    }
+
+    private sealed class Harness : IAsyncDisposable
+    {
+        public required HostPlatformDbContext Db { get; init; }
+        public required NpgsqlConnection Control { get; init; }
+        public required string Schema { get; init; }
+        public required string Directory { get; init; }
+        public static async Task<Harness> CreateAsync()
+        {
+            var cs = Environment.GetEnvironmentVariable(PostgresIntegrationFact.ConnectionVariable)!;
+            var control = new NpgsqlConnection(cs);
+            await control.OpenAsync();
+            var schema = "seed_contract_" + Guid.NewGuid().ToString("N");
+            await using (var command = new NpgsqlCommand($"CREATE SCHEMA {schema}",control)) await command.ExecuteNonQueryAsync();
+            var connection = new NpgsqlConnectionStringBuilder(cs) { SearchPath = schema };
+            var db = new HostPlatformDbContext(new DbContextOptionsBuilder<HostPlatformDbContext>().UseNpgsql(connection.ConnectionString).Options);
+            await db.Database.OpenConnectionAsync();
+            await using (var initialize = db.Database.GetDbConnection().CreateCommand())
+            {
+                initialize.CommandText = db.Database.GenerateCreateScript();
+                await initialize.ExecuteNonQueryAsync();
+            }
+            await db.Database.CloseConnectionAsync();
+            var directory = Path.Combine(Path.GetTempPath(),"coinline-seed-contract",Guid.NewGuid().ToString("N"));
+            System.IO.Directory.CreateDirectory(directory);
+            return new() { Db=db, Control=control, Schema=schema, Directory=directory };
+        }
+        public Task Apply(SeedContractManifest manifest, string? root = null) =>
+            SeedContractService.ApplyAsync(Db,manifest,root??Directory,
+                ct => SeedContractCommand.ProvisionAsync(Db,manifest.InteractiveUsername,Path.Combine(Directory,"login.json"),false,ct));
+        public async ValueTask DisposeAsync()
+        {
+            await Db.DisposeAsync();
+            await using var command = new NpgsqlCommand($"DROP SCHEMA {Schema} CASCADE",Control);
+            await command.ExecuteNonQueryAsync();
+            await Control.DisposeAsync();
+        }
+    }
+}

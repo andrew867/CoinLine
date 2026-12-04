@@ -388,7 +388,7 @@ public sealed class DemoConfigurationSeedTests
         return (directory, expected);
     }
 
-    private static (string Directory, string LegacyDirectory, Dictionary<string, byte[]> Expected) ExpandedFixture()
+    internal static (string Directory, string LegacyDirectory, Dictionary<string, byte[]> Expected) ExpandedFixture()
     {
         var (directory, _) = Fixture();
         var manifestPath = Path.Combine(directory, "manifest.json"); var doc = JsonNode.Parse(File.ReadAllText(manifestPath))!;

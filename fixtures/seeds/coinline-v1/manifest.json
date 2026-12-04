@@ -1,0 +1,14 @@
+{
+  "schemaVersion": 1,
+  "contractId": "coinline-backend-v1",
+  "enableDemoData": true,
+  "interactiveUsername": "demo-admin",
+  "bank": {
+    "release": "v0.1.0-alpha.1",
+    "commit": "4fb8fc3f78c2ae60e5cd8ffec0a097ee1feed910",
+    "namespaceSha256": "c0ffa5777929f4d716219a6040bbe4e2035f05f11b92d66c291c53be8893858a"
+  },
+  "records": [],
+  "recordsSha256": null,
+  "demoBundleDirectory": null
+}
