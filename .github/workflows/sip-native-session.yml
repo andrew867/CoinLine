@@ -5,6 +5,7 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+  actions: read
 jobs:
   actual-adapter-ncc:
     runs-on: ubuntu-latest
@@ -27,12 +28,20 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: andrew867/CoinLine-emu
-          ref: 5edbfa5f58695a11634a43ac945ad513cc60dbf7
+          ref: b2939f033247654a8817f8ad5257701ad408e69b
           path: native-peer
           persist-credentials: false
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: "9.0.x"
+      - name: Acquire the exact retained portable adapter
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download 47430520453 --repo andrew867/CoinLine-emu --name coinline-linux-x64 --dir native-package
+          python3 backend-source/.github/scripts/extract_packaged_modem.py \
+            --archive native-package/CoinLine-Emulator-OEM-Linux-x64-20261204T214022.437242Z.tar.gz \
+            --source native-peer --output matched-adapter
       - name: Acquire and identify the actual modem executable
         run: |
           sudo apt-get update
@@ -44,6 +53,8 @@ jobs:
           dpkg-query -W minimodem > transport-evidence/minimodem-package.txt
           git -C native-peer rev-parse HEAD > transport-evidence/adapter-head.txt
           sha256sum native-peer/tools/modem-bridge/*.py > transport-evidence/adapter-files.txt
+          sha256sum matched-adapter/*.py > transport-evidence/packaged-adapter-files.txt
+          cp matched-adapter/package-origin.json transport-evidence/package-origin.json
       - name: Run actual adapter, media gateway and PostgreSQL NCC workflow
         working-directory: backend-source
         run: >-
@@ -53,7 +64,9 @@ jobs:
           --results-directory ../transport-evidence/results
         env:
           COINLINE_POSTGRES_AUTH_TEST_CONNECTION: Host=127.0.0.1;Port=${{ job.services.postgres.ports[5432] }};Database=transport_fixture;Username=transport_fixture;Password=transport_fixture
-          COINLINE_NATIVE_MODEM_ADAPTER: ${{ github.workspace }}/native-peer/tools/modem-bridge/modem_bridge.py
+          COINLINE_NATIVE_MODEM_ADAPTER: ${{ github.workspace }}/matched-adapter/modem_bridge.py
+          COINLINE_NATIVE_MODEM_SOURCE_ROOT: ${{ github.workspace }}/native-peer
+          COINLINE_NATIVE_MODEM_PACKAGE_ORIGIN: ${{ github.workspace }}/matched-adapter/package-origin.json
           COINLINE_TRANSPORT_EVIDENCE_DIRECTORY: ${{ github.workspace }}/transport-evidence
           PYTHONDONTWRITEBYTECODE: "1"
       - name: Preserve actual source, modem, session and shutdown evidence

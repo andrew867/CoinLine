@@ -19,14 +19,40 @@ namespace HostPlatform.Tests.Integration;
 [Collection("PostgreSQL integration")]
 public sealed class PostgresSipNativeAdapterTests
 {
-    private const string PeerHead = "5edbfa5f58695a11634a43ac945ad513cc60dbf7";
+    private const string PeerHead = "b2939f033247654a8817f8ad5257701ad408e69b";
+    private static readonly IReadOnlyDictionary<string, string> PeerModules = new Dictionary<string, string>
+    {
+        ["modem_bridge.py"] = "fc3d9d331e7a00247d9d22e286dfdefb6a3d3af30e773153ac8ac5f64a8310ef",
+        ["modem_minimodem.py"] = "21d7d0d34648784f65fb0823642c5d64c75aaa22122f94d3e2c2f3067eb2dd9b",
+        ["modem_protocol.py"] = "50e8ad8d12193db6bae8be8acd1ccc2a6162c9af511c09f4ba5219b6d7cebb0c",
+        ["modem_serial.py"] = "36fe75b05188dd9ebb164f678fd703bda32bce7357bf7463f1e12ec6abcb1718",
+        ["modem_sip.py"] = "c89184d3cfd0486fad322ac7f99808221e575a03f7a222815eb8063ce772f9a0",
+        ["modem_environment.py"] = "4886c535dc6c6841a67c3ee2c5b753591888cfaf72fb39e7a82be0170a4351f8",
+        ["serial_ports.py"] = "d49e9c4ae7f40532d7211f449d13e68fe268e14e62584171721ffaaf9ae3f39b"
+    };
 
     [NativeModemPostgresFact]
     public async Task Actual_emulator_adapter_preserves_native_frames_and_closes_the_durable_ncc_session()
     {
         var adapter = Path.GetFullPath(Environment.GetEnvironmentVariable("COINLINE_NATIVE_MODEM_ADAPTER")!);
-        var peerRoot = Path.GetFullPath(Path.Combine(Path.GetDirectoryName(adapter)!, "../.."));
+        var peerRoot = Environment.GetEnvironmentVariable("COINLINE_NATIVE_MODEM_SOURCE_ROOT")
+            ?? Path.GetFullPath(Path.Combine(Path.GetDirectoryName(adapter)!, "../.."));
         Assert.Equal(PeerHead, (await Command("git", ["-C", peerRoot, "rev-parse", "HEAD"])).Trim());
+        var packageOriginPath = Environment.GetEnvironmentVariable("COINLINE_NATIVE_MODEM_PACKAGE_ORIGIN");
+        Assert.True(File.Exists(packageOriginPath), "Requires the exact portable archive extraction receipt.");
+        using var packageOrigin = JsonDocument.Parse(await File.ReadAllBytesAsync(packageOriginPath!));
+        Assert.Equal(PeerHead, packageOrigin.RootElement.GetProperty("sourceHead").GetString());
+        Assert.Equal("c77b588cce411df889231331aa8e46a6d9f84361991ae302fb467c852b8b1fa9",
+            packageOrigin.RootElement.GetProperty("archiveSha256").GetString());
+        Assert.Equal(18783206, packageOrigin.RootElement.GetProperty("archiveLength").GetInt32());
+        var actualModules = new List<object>();
+        foreach (var (name, expectedSha256) in PeerModules)
+        {
+            var bytes = await File.ReadAllBytesAsync(Path.Combine(Path.GetDirectoryName(adapter)!, name));
+            var sha256 = Hash(bytes);
+            Assert.Equal(expectedSha256, sha256);
+            actualModules.Add(new { name, length = bytes.Length, sha256 });
+        }
         var evidenceRoot = Environment.GetEnvironmentVariable("COINLINE_TRANSPORT_EVIDENCE_DIRECTORY") ?? Path.GetTempPath();
         var directory = Path.Combine(evidenceRoot, "native-sip-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(directory);
@@ -140,7 +166,9 @@ public sealed class PostgresSipNativeAdapterTests
             await File.WriteAllTextAsync(Path.Combine(directory, "native-session-evidence.json"), JsonSerializer.Serialize(new
             {
                 actualAdapterSourceHead = PeerHead, adapterSha256 = Hash(await File.ReadAllBytesAsync(adapter, deadline.Token)),
-                actualPeerRole = "Pinned emulator adapter process, actual SIP gateway, PostgreSQL-backed NCC; framed native caller is a test driver.",
+                adapterModules = actualModules,
+                packageOrigin = packageOrigin.RootElement,
+                actualPeerRole = "Pinned packaged emulator adapter process, actual SIP gateway, PostgreSQL-backed NCC; framed native caller is a test driver.",
                 sessionId = session.Id, session.Status, session.StartedAtUtc, session.EndedAtUtc, frameCount = frames.Length,
                 toNccBytes = actualToHost.Length, toNccSha256 = Hash(actualToHost), fromNccBytes = actualFromHost.Count,
                 fromNccSha256 = Hash(actualFromHost.ToArray()), nativeVersionPayloadSha256 = Hash(version),
