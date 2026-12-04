@@ -19,7 +19,7 @@ type MerchantCapture = {
   id: string; terminalId: string; terminalDisplayName: string; authorizationDecisionId: string; uploadBatchId: string
   callSequence: number; callStartedAtUtc: string; durationSeconds: number; amountUsd: number; status: number
   attemptCount: number; lastResult: string | null; createdAtUtc: string; lastAttemptAtUtc: string | null
-  postedAtUtc: string | null; nextAttemptAtUtc: string
+  postedAtUtc: string | null; nextAttemptAtUtc: string; operation?: number; releasedAtUtc?: string | null
 }
 
 const outcomes: Record<string, string> = {
@@ -40,12 +40,13 @@ const reasons: Record<string, string> = {
 }
 const cardTypes: Record<number, string> = { 0: 'Unknown', 1: 'Magstripe', 2: 'Smart card', 3: 'E-purse', 4: 'Mondex', 5: 'SmartCity', 6: 'Proton' }
 const reconciliations: Record<number, string> = { 0: 'Unknown', 1: 'Pending', 2: 'Matched', 3: 'Exception' }
-const captureStates: Record<number, string> = { 0: 'Pending bank receipt', 1: 'Posted by ShadyBank', 2: 'Needs reconciliation' }
+const captureStates: Record<number, string> = { 0: 'Pending bank receipt', 1: 'Posted by ShadyBank', 2: 'Needs reconciliation', 3: 'Reservation released' }
 const captureResults: Record<string, string> = {
   attempt_in_progress: 'Attempt started; receipt not yet recorded', posted: 'Verified bank receipt',
   timeout: 'Bank response timed out; outcome may be uncertain', http_error: 'Bank connection or HTTP failure',
-  invalid_response: 'Invalid bank receipt; outcome may be uncertain', bank_rejected: 'Bank rejected the capture',
-  provider_failed: 'Capture provider failed', binding_or_window_unavailable: 'Binding or capture window unavailable',
+  invalid_response: 'Invalid bank receipt; outcome may be uncertain', bank_rejected: 'Bank rejected the request',
+  provider_failed: 'Bank provider failed', binding_or_window_unavailable: 'Binding or settlement window unavailable',
+  released_voided: 'Verified release receipt', released_expired: 'Verified release receipt for an expired reservation',
 }
 
 export function PaymentTransactionsPage() {
@@ -127,23 +128,23 @@ export function PaymentTransactionsPage() {
       </div>}
     </section>
     <section className="table-config-panel" aria-labelledby="merchant-capture-heading">
-      <h2 id="merchant-capture-heading">ShadyBank call payments</h2>
-      <p>Only matched, positively charged call records can create a posting intent. A reservation alone is not a posted bank payment. Pending and unresolved receipts require reconciliation, not a second charge.</p>
+      <h2 id="merchant-capture-heading">ShadyBank call payments and releases</h2>
+      <p>Matched charged records can post a payment. Separately enabled zero-charge recovery releases the original reservation. A release creates no purchase. Pending and unresolved receipts require reconciliation.</p>
       {captures === null && !captureError && <p role="status">Loading bank payment receipts…</p>}
       {captureError && <p role="alert" style={{ color: 'crimson' }}>Could not load bank payment receipts: {captureError}</p>}
       {captures !== null && !captureError && captures.length === 0 && <p role="status">No matched bank payment intents recorded.</p>}
       {!!captures?.length && <div role="region" aria-label="ShadyBank payment receipts" tabIndex={0} style={{ overflowX: 'auto' }}>
         <table cellPadding={8} style={{ borderCollapse: 'collapse', width: '100%' }}>
-          <thead><tr><th scope="col">Call</th><th scope="col">Phone</th><th scope="col">Reported charge</th>
+          <thead><tr><th scope="col">Call</th><th scope="col">Phone</th><th scope="col">Bank amount and action</th>
             <th scope="col">Bank status</th><th scope="col">Attempts and receipt</th><th scope="col">Evidence</th></tr></thead>
           <tbody>{captures.map(row => <tr key={row.id} style={{ borderBottom: '1px solid #eee' }}>
             <td>{new Date(row.callStartedAtUtc).toLocaleString()}<div><small>Call {row.callSequence}, {row.durationSeconds} s</small></div></td>
             <td>{canReadPhones ? <Link to={`/terminals/${row.terminalId}`}>{row.terminalDisplayName}</Link> : row.terminalDisplayName}</td>
-            <td>USD {row.amountUsd.toFixed(2)}</td>
-            <td><StatusBadge label={captureStates[row.status] ?? 'Status unavailable'} variant={row.status === 1 ? 'ok' : row.status === 0 ? 'neutral' : 'warn'} />
+            <td>USD {row.amountUsd.toFixed(2)}<div><small>{row.operation === 1 ? 'Reservation release, reported charge USD 0.00' : row.operation === undefined || row.operation === 0 ? 'Reported charge, capture' : 'Action unavailable'}</small></div></td>
+            <td><StatusBadge label={captureStates[row.status] ?? 'Status unavailable'} variant={row.status === 1 || row.status === 3 ? 'ok' : row.status === 0 ? 'neutral' : 'warn'} />
               {row.lastResult && <div><small>{captureResults[row.lastResult] ?? 'Result unavailable'}</small></div>}</td>
-            <td>{row.attemptCount}{row.postedAtUtc && <div><small>{new Date(row.postedAtUtc).toLocaleString()}</small></div>}</td>
-            <td><small>CDR {row.uploadBatchId}<br />Authorization {row.authorizationDecisionId}<br />Settlement {row.id}</small></td>
+            <td>{row.attemptCount}{(row.releasedAtUtc || row.postedAtUtc) && <div><small>{new Date((row.releasedAtUtc || row.postedAtUtc)!).toLocaleString()}</small></div>}</td>
+            <td><small>CDR {row.uploadBatchId}<br />Authorization {row.authorizationDecisionId}<br />{row.operation === 1 ? 'Release' : 'Settlement'} {row.id}</small></td>
           </tr>)}</tbody>
         </table>
       </div>}

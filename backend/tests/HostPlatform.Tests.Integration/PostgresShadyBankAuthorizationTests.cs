@@ -6,6 +6,8 @@ using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
+using HostPlatform.Api.Options;
 using HostPlatform.Domain;
 using HostPlatform.Infrastructure.Persistence;
 using HostPlatform.Protocols.Dlog;
@@ -14,6 +16,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 
 namespace HostPlatform.Tests.Integration;
 
@@ -28,6 +31,8 @@ public sealed class PostgresShadyBankAuthorizationTests
     [InlineData("query")]
     [InlineData("capture-without-binding")]
     [InlineData("capture-without-offset")]
+    [InlineData("release-without-binding")]
+    [InlineData("release-without-offset")]
     public async Task Invalid_provider_configuration_refuses_startup(string mode)
     {
         await using var host = new WebApplicationFactory<Program>().WithWebHostBuilder(web => web
@@ -39,12 +44,15 @@ public sealed class PostgresShadyBankAuthorizationTests
                 "https://bank.example.invalid/api/merchant/authorize" + (mode == "query" ? "?unexpected=1" : ""))
             .UseSetting("CardPayments:ShadyBankAuthorization:ServiceKey", mode == "missing-key" ? "" : new string('K',43))
             .UseSetting("CardPayments:ShadyBankAuthorization:CaptureUploadedCalls", mode.StartsWith("capture-", StringComparison.Ordinal) ? "true" : "false")
+            .UseSetting("CardPayments:ShadyBankAuthorization:ReleaseZeroChargeCalls", mode.StartsWith("release-", StringComparison.Ordinal) ? "true" : "false")
             .UseSetting("CardPayments:ShadyBankAuthorization:Bindings:0:TerminalId", Guid.NewGuid().ToString())
             .UseSetting("CardPayments:ShadyBankAuthorization:Bindings:0:Destination", "3335550123")
             .UseSetting("CardPayments:ShadyBankAuthorization:Bindings:0:AllowCaptureUploadedCalls", mode == "capture-without-offset" ? "true" : "false")
+            .UseSetting("CardPayments:ShadyBankAuthorization:Bindings:0:AllowReleaseZeroChargeCalls", mode == "release-without-offset" ? "true" : "false")
             .UseSetting("CardPayments:ShadyBankAuthorization:Bindings:0:InstrumentToken", mode == "bad-instrument" ? "bad" : new string('T',43)));
         var error = Assert.Throws<InvalidOperationException>(() => host.CreateClient());
-        Assert.Contains(mode == "both" ? "Choose either" : mode.StartsWith("capture-", StringComparison.Ordinal) ? "ShadyBank capture requires" : "ShadyBank requires", error.Message);
+        Assert.Contains(mode == "both" ? "Choose either" : mode.StartsWith("capture-", StringComparison.Ordinal) ? "ShadyBank capture requires" :
+            mode.StartsWith("release-", StringComparison.Ordinal) ? "ShadyBank release requires" : "ShadyBank requires", error.Message);
     }
 
     [PostgresIntegrationFact]
@@ -174,7 +182,17 @@ public sealed class PostgresShadyBankAuthorizationTests
     }
 
     [PostgresIntegrationFact]
-    public async Task Charged_call_upload_posts_one_scoped_bank_receipt_after_retries()
+    public Task Charged_call_upload_posts_one_scoped_bank_receipt_after_retries() => VerifyChargedCaptureAsync(legacyClaims: false);
+
+    [PostgresIntegrationFact]
+    public Task Historical_capture_claim_format_preserves_capture_without_granting_zero_charge_release() =>
+        VerifyChargedCaptureAsync(legacyClaims: true);
+
+    [PostgresIntegrationFact]
+    public Task A_later_release_opt_in_does_not_repurpose_a_capture_only_authorization_claim() =>
+        VerifyChargedCaptureAsync(legacyClaims: false, enableReleaseAfterAuthorization: true);
+
+    private static async Task VerifyChargedCaptureAsync(bool legacyClaims, bool enableReleaseAfterAuthorization = false)
     {
         const string route = "3335550123";
         var key = Guid.NewGuid().ToString("N");
@@ -231,6 +249,29 @@ public sealed class PostgresShadyBankAuthorizationTests
         Assert.Equal(0, (await Exchange(ManualCardLabTests.SyntheticAuthorizationRequest(route, 2, 52)))[1]);
         Assert.Equal(3, bank.Reservations.Count);
         Assert.Empty(bank.Captures);
+        if (legacyClaims)
+        {
+            // Materialize the earlier capture-only JSON format, without changing
+            // its request identity, quote, period, sequence or authorization time.
+            await using var scope = host.Services.CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService<HostPlatformDbContext>();
+            var claims = await db.AuditEvents.Where(row => row.TerminalId == terminal.Id &&
+                (row.Action == "merchant_authorization_claim" || row.Action == "merchant_authorization_sequence_claim")).ToListAsync();
+            Assert.NotEmpty(claims);
+            foreach (var claim in claims)
+            {
+                var body = JsonNode.Parse(claim.DetailJson)!.AsObject();
+                Assert.True(body.Remove("settlementOperations"));
+                claim.DetailJson = body.ToJsonString();
+            }
+            await db.SaveChangesAsync();
+        }
+        if (legacyClaims || enableReleaseAfterAuthorization)
+        {
+            var current = host.Services.GetRequiredService<IOptions<CardPaymentOptions>>().Value.ShadyBankAuthorization;
+            current.ReleaseZeroChargeCalls = true;
+            current.Bindings.Single().AllowReleaseZeroChargeCalls = true;
+        }
         await Upload(Cdr(50, started, 0, 10, 0x44)); // genuine-shaped zero charge is not a debit
         await Upload(Cdr(52, started, 6, 10, 0x44)); // amount differs from the quote
         await Upload(Cdr(52, started, 5, 61, 0x44)); // beyond authorized period
@@ -238,6 +279,7 @@ public sealed class PostgresShadyBankAuthorizationTests
         await Upload(Cdr(99, started, 5, 10, 0x44)); // no matching reservation
         await Task.Delay(TimeSpan.FromSeconds(6));
         Assert.Empty(bank.Captures);
+        Assert.Empty(bank.ReleaseRequests);
         Assert.Empty((await List()).EnumerateArray());
         var valid = Cdr(52, started, 5, 10, 0x44);
         await Upload(valid); await Upload(valid);
@@ -591,13 +633,179 @@ public sealed class PostgresShadyBankAuthorizationTests
         }
     }
 
+    [PostgresIntegrationFact]
+    public Task Matched_zero_charge_upload_releases_one_reservation_through_the_product_lifecycle() =>
+        VerifyZeroChargeRecoveryAsync(invalidFirstReceipt: false);
+
+    [PostgresIntegrationFact]
+    public Task A_mismatched_release_receipt_stays_pending_and_retries_the_same_release_identity() =>
+        VerifyZeroChargeRecoveryAsync(invalidFirstReceipt: true);
+
+    [PostgresIntegrationFact]
+    public Task A_later_capture_opt_in_does_not_repurpose_a_release_only_authorization_claim() =>
+        VerifyZeroChargeRecoveryAsync(invalidFirstReceipt: false, enableCaptureAfterAuthorization: true);
+
+    private static async Task VerifyZeroChargeRecoveryAsync(bool invalidFirstReceipt, bool enableCaptureAfterAuthorization = false)
+    {
+        const string route = "3335550123";
+        var serviceKey = new string('K', 43);
+        var instrument = new string('T', 43);
+        var bank = new BankFixture(serviceKey, instrument)
+        {
+            LoseFirstReleaseReply = !invalidFirstReceipt, MismatchFirstReleaseReceipt = invalidFirstReceipt
+        };
+        var customer = new Customer { Name = "Zero charge fixture", Code = Guid.NewGuid().ToString("N")[..12] };
+        var site = new Site { CustomerId = customer.Id, Name = "Isolated site", Code = "LAB" };
+        var wireId = Guid.NewGuid().ToByteArray()[..5];
+        var terminal = new Terminal { SiteId = site.Id, TerminalIdHex = Convert.ToHexString(wireId), DisplayName = "Synthetic zero charge phone" };
+        var plan = new RatePlan { CustomerId = customer.Id, Name = "Zero charge fixture rate", Mode = RatingMode.RealTimeRated };
+        var version = new RatePlanVersion { RatePlanId = plan.Id, VersionNumber = 1, Status = RatePlanVersionStatus.Published, PublishedAtUtc = DateTime.UtcNow };
+        var probe = new TcpListener(IPAddress.Loopback, 0); probe.Start(); var port = ((IPEndPoint)probe.LocalEndpoint!).Port; probe.Stop();
+        await using var host = new WebApplicationFactory<Program>().WithWebHostBuilder(web => web
+            .UseEnvironment("Production").UseSetting("Security:OperatorTokenKey", TestOperatorAuthentication.SigningKey)
+            .UseSetting("ConnectionStrings:Default", Environment.GetEnvironmentVariable(PostgresIntegrationFact.ConnectionVariable))
+            .UseSetting("Security:Mode", "ApiKey").UseSetting("Security:ApiKeys:0", Guid.NewGuid().ToString("N"))
+            .UseSetting("Observability:MetricsEnabled", "false").UseSetting("Platform:Seed:EnableDemoData", "false")
+            .UseSetting("Ncc:Listen", "1").UseSetting("Ncc:LoopbackOnly", "true").UseSetting("Ncc:Port", port.ToString())
+            .UseSetting("CardPayments:ShadyBankAuthorization:Enabled", "true")
+            .UseSetting("CardPayments:ShadyBankAuthorization:ServiceUrl", "http://127.0.0.1:8022/api/merchant/authorize")
+            .UseSetting("CardPayments:ShadyBankAuthorization:AllowLoopbackHttp", "true")
+            .UseSetting("CardPayments:ShadyBankAuthorization:ServiceKey", serviceKey)
+            .UseSetting("CardPayments:ShadyBankAuthorization:CaptureUploadedCalls", "false")
+            .UseSetting("CardPayments:ShadyBankAuthorization:ReleaseZeroChargeCalls", "true")
+            .UseSetting("CardPayments:ShadyBankAuthorization:Bindings:0:TerminalId", terminal.Id.ToString())
+            .UseSetting("CardPayments:ShadyBankAuthorization:Bindings:0:Destination", route)
+            .UseSetting("CardPayments:ShadyBankAuthorization:Bindings:0:InstrumentToken", instrument)
+            .UseSetting("CardPayments:ShadyBankAuthorization:Bindings:0:AllowReleaseZeroChargeCalls", "true")
+            .UseSetting("CardPayments:ShadyBankAuthorization:Bindings:0:TerminalClockOffsetMinutes", "0")
+            .ConfigureServices(services => services.AddHttpClient("shadybank-authorization").ConfigurePrimaryHttpMessageHandler(() => bank)));
+        using var client = host.CreateClient();
+        int beforePayments;
+        await using (var scope = host.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<HostPlatformDbContext>();
+            db.AddRange(customer, site, terminal, plan, version);
+            db.RateRules.Add(new RateRule { RatePlanVersionId = version.Id, Priority = 1, MatchKind = RateRuleMatchKind.Exact,
+                Pattern = route, Outcome = RateRuleOutcome.Rated, RatePerMinuteUsd = 0.05m });
+            await db.SaveChangesAsync(); plan.PublishedVersionId = version.Id; await db.SaveChangesAsync();
+            beforePayments = await db.PaymentTransactions.CountAsync();
+        }
+        var started = DateTime.UtcNow;
+        var quote = await Exchange(DlogRateWire.EncodeRequest(route, false));
+        Assert.Equal(64, quote[0]); Assert.Equal(5, BinaryPrimitives.ReadUInt16LittleEndian(quote.AsSpan(4, 2)));
+        var authorization = ManualCardLabTests.SyntheticAuthorizationRequest(route, 2, 81);
+        Assert.Equal(0, (await Exchange(authorization))[1]);
+        Assert.Single(bank.Reservations);
+        if (enableCaptureAfterAuthorization)
+        {
+            // Change only the current option snapshot after the durable authorization.
+            // The actual NCC upload and hosted worker must respect the original claim.
+            var current = host.Services.GetRequiredService<IOptions<CardPaymentOptions>>().Value.ShadyBankAuthorization;
+            current.CaptureUploadedCalls = true;
+            current.Bindings.Single().AllowCaptureUploadedCalls = true;
+        }
+        var detail = new byte[54]; detail[0] = DlogCallDetailWire.CombinedDetails;
+        DlogRateWire.EncodeRequest(route, false).AsSpan(3, 10).CopyTo(detail.AsSpan(2));
+        BinaryPrimitives.WriteInt32LittleEndian(detail.AsSpan(27), 0);
+        BinaryPrimitives.WriteUInt16LittleEndian(detail.AsSpan(31), 81);
+        byte[] stamp = [(byte)(started.Year - 1900), (byte)started.Month, (byte)started.Day, (byte)started.Hour,
+            (byte)started.Minute, (byte)started.Second, 0, 0, 10, 0x44];
+        stamp.CopyTo(detail, 33);
+        // The release-only binding must ignore unmatched, charged and unanswered uploads.
+        var wrongSequence = detail.ToArray(); BinaryPrimitives.WriteUInt16LittleEndian(wrongSequence.AsSpan(31), 82);
+        var charged = detail.ToArray(); BinaryPrimitives.WriteInt32LittleEndian(charged.AsSpan(27), 5);
+        var negative = detail.ToArray(); BinaryPrimitives.WriteInt32LittleEndian(negative.AsSpan(27), -1);
+        var unanswered = detail.ToArray(); unanswered[42] = 0x41;
+        foreach (var invalid in new[] { wrongSequence, charged, negative, unanswered })
+            Assert.Equal(DlogCallDetailWire.Acknowledgement, (await Exchange(invalid))[0]);
+        await Task.Delay(TimeSpan.FromSeconds(6));
+        Assert.Empty(bank.ReleaseRequests); Assert.Empty(bank.CaptureRequests);
+        await using (var scope = host.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<HostPlatformDbContext>();
+            Assert.False(await db.MerchantCaptureIntents.AnyAsync(row => row.TerminalId == terminal.Id));
+        }
+        Assert.Equal(DlogCallDetailWire.Acknowledgement, (await Exchange(detail))[0]);
+        using var closedDeadline = new CancellationTokenSource(TimeSpan.FromSeconds(12));
+        while (true)
+        {
+            await using var scope = host.Services.CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService<HostPlatformDbContext>();
+            if (!await db.NccSessions.AnyAsync(s => s.TerminalId == terminal.Id && s.Status == NccSessionStatus.Active, closedDeadline.Token))
+                break;
+            await Task.Delay(50, closedDeadline.Token);
+        }
+        var firstReleaseDeadline = DateTime.UtcNow.AddSeconds(12);
+        while (bank.ReleaseRequests.IsEmpty && DateTime.UtcNow < firstReleaseDeadline) await Task.Delay(100);
+        // This assertion exposes the missing lifecycle consumer before waiting for its retry.
+        Assert.NotEmpty(bank.ReleaseRequests);
+        using var firstResultDeadline = new CancellationTokenSource(TimeSpan.FromSeconds(6));
+        while (true)
+        {
+            await using var scope = host.Services.CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService<HostPlatformDbContext>();
+            var pending = await db.MerchantCaptureIntents.AsNoTracking().SingleOrDefaultAsync(row => row.TerminalId == terminal.Id, firstResultDeadline.Token);
+            if (pending?.LastResult == (invalidFirstReceipt ? "invalid_response" : "http_error"))
+            {
+                Assert.Equal(MerchantCaptureStatus.Pending, pending.Status); Assert.Null(pending.ReleasedAtUtc);
+                Assert.Equal(1, pending.AttemptCount); break;
+            }
+            await Task.Delay(50, firstResultDeadline.Token);
+        }
+        using var receiptDeadline = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+        MerchantCaptureIntent? intent;
+        while (true)
+        {
+            await using var scope = host.Services.CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService<HostPlatformDbContext>();
+            intent = await db.MerchantCaptureIntents.AsNoTracking().SingleOrDefaultAsync(row => row.TerminalId == terminal.Id, receiptDeadline.Token);
+            if (intent != null && (int)intent.Status == 3) break;
+            await Task.Delay(100, receiptDeadline.Token);
+        }
+        Assert.Equal(0.05m, intent.AmountUsd);
+        Assert.Equal(MerchantSettlementOperation.ReleaseZeroCharge, intent.Operation);
+        Assert.NotNull(intent.ReleasedAtUtc); Assert.Null(intent.PostedAtUtc);
+        Assert.Equal("released_voided", intent.LastResult);
+        Assert.Equal(2, intent.AttemptCount);
+        Assert.Equal(intent.Id, bank.Releases[intent.AuthorizationRequestId]);
+        Assert.Equal(2, bank.ReleaseRequests.Count);
+        Assert.Single(bank.ReleaseRequests.Distinct());
+        Assert.Empty(bank.Captures);
+        Assert.Equal(DlogCallDetailWire.Acknowledgement, (await Exchange(detail))[0]);
+        await using (var scope = host.Services.CreateAsyncScope())
+        {
+            var db = scope.ServiceProvider.GetRequiredService<HostPlatformDbContext>();
+            Assert.Single(await db.MerchantCaptureIntents.Where(row => row.TerminalId == terminal.Id).ToListAsync());
+            Assert.Equal(beforePayments, await db.PaymentTransactions.CountAsync());
+        }
+        Assert.Single(bank.Releases);
+
+        async Task<byte[]> Exchange(byte[] payload)
+        {
+            using var tcp = new TcpClient(); using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(12));
+            await tcp.ConnectAsync(IPAddress.Loopback, port, deadline.Token);
+            var stream = tcp.GetStream();
+            byte[] Encode(byte control, byte[] data) => NccFrameCodec.Encode(new NccWirePacket { Control = control, TerminalId = wireId, Data = data });
+            await stream.WriteAsync(Encode(0, payload), deadline.Token);
+            Assert.NotEqual(0, (await ReadFrame(stream, deadline.Token)).Control & NccControl.Ack);
+            var reply = await ReadFrame(stream, deadline.Token);
+            await stream.WriteAsync(Encode((byte)(NccControl.Ack | (reply.Control & 3)), []), deadline.Token);
+            await stream.WriteAsync(Encode(NccControl.Clr, []), deadline.Token);
+            return reply.Data;
+        }
+    }
+
     private sealed class BankFixture(string key, string instrument) : HttpMessageHandler
     {
         public ConcurrentBag<Guid> RequestIds { get; } = new();
         public ConcurrentDictionary<Guid, string> Reservations { get; } = new();
         public ConcurrentBag<(Guid Request, Guid Settlement)> CaptureRequests { get; } = new();
         public ConcurrentDictionary<Guid, Guid> Captures { get; } = new();
+        public ConcurrentBag<(Guid Request, Guid Release)> ReleaseRequests { get; } = new();
+        public ConcurrentDictionary<Guid, Guid> Releases { get; } = new();
         public bool LoseFirstCaptureReply { get; init; }
+        public bool LoseFirstReleaseReply { get; init; }
+        public bool MismatchFirstReleaseReceipt { get; init; }
         public string Mode { get; set; } = "approve";
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
@@ -605,6 +813,21 @@ public sealed class PostgresShadyBankAuthorizationTests
             Assert.InRange(request.Content!.Headers.ContentLength!.Value, 1, 1024);
             Assert.Equal("application/json", request.Content.Headers.ContentType!.MediaType);
             var body = await request.Content!.ReadFromJsonAsync<JsonElement>(cancellationToken: ct);
+            if (request.RequestUri!.AbsolutePath == "/api/merchant/release")
+            {
+                Assert.Equal(new[] { "amount", "reason", "release_id", "request_id" }, body.EnumerateObject().Select(row => row.Name).Order().ToArray());
+                Assert.Equal("0.05", body.GetProperty("amount").GetString());
+                Assert.Equal("zero_charge", body.GetProperty("reason").GetString());
+                var requestId = body.GetProperty("request_id").GetGuid();
+                var releaseId = body.GetProperty("release_id").GetGuid();
+                Assert.True(Reservations.ContainsKey(requestId)); Assert.False(Captures.ContainsKey(requestId));
+                ReleaseRequests.Add((requestId, releaseId));
+                var first = Releases.TryAdd(requestId, releaseId); Assert.Equal(releaseId, Releases[requestId]);
+                if (first && LoseFirstReleaseReply) return new HttpResponseMessage(HttpStatusCode.BadGateway);
+                if (first && MismatchFirstReleaseReceipt)
+                    return Reply(JsonSerializer.Serialize(new { status = "released", release_id = Guid.NewGuid(), reservation_status = "voided" }));
+                return Reply(JsonSerializer.Serialize(new { status = "released", release_id = releaseId, reservation_status = "voided" }));
+            }
             if (request.RequestUri!.AbsolutePath == "/api/merchant/capture")
             {
                 Assert.Equal(new[] { "amount", "request_id", "settlement_id" }, body.EnumerateObject().Select(row => row.Name).Order().ToArray());

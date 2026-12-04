@@ -510,7 +510,8 @@ public class HostPlatformDbContext : DbContext
                 table.HasCheckConstraint("CK_MerchantCaptureIntent_PositiveAmount", "\"AmountUsd\" > 0 AND \"AmountUsd\" <= 655.35");
                 table.HasCheckConstraint("CK_MerchantCaptureIntent_CallSequence", "\"CallSequence\" BETWEEN 0 AND 65535");
                 table.HasCheckConstraint("CK_MerchantCaptureIntent_Duration", "\"DurationSeconds\" > 0");
-                table.HasCheckConstraint("CK_MerchantCaptureIntent_State", "\"AttemptCount\" >= 0 AND \"Status\" BETWEEN 0 AND 2");
+                table.HasCheckConstraint("CK_MerchantCaptureIntent_State", "\"AttemptCount\" >= 0 AND \"Status\" BETWEEN 0 AND 3");
+                table.HasCheckConstraint("CK_MerchantCaptureIntent_Operation", "\"Operation\" BETWEEN 0 AND 1 AND (\"Status\" <> 3 OR \"Operation\" = 1) AND (\"Status\" <> 1 OR \"Operation\" = 0)");
             });
         });
         modelBuilder.Entity<BalanceAdjustment>(b => b.HasOne(a => a.CardAccount).WithMany().HasForeignKey(a => a.CardAccountId));

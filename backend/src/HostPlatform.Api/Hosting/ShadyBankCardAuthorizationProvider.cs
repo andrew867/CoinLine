@@ -21,10 +21,12 @@ internal sealed class ShadyBankCardAuthorizationProvider(HostPlatformDbContext d
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web);
     private static readonly TimeSpan QuoteLifetime = TimeSpan.FromMinutes(5);
     private sealed record Claim(Guid QuoteId, byte MessageType, ushort CallSequence, decimal Amount,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? CapturePeriodSeconds = null);
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? CapturePeriodSeconds = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? SettlementOperations = null);
     private sealed record SequenceClaim(Guid? NativeQuoteId, Guid RatePlanVersionId, byte MessageType,
         ushort CallSequence, decimal Amount, DateTime QuotedAtUtc,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? CapturePeriodSeconds = null);
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? CapturePeriodSeconds = null,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? SettlementOperations = null);
 
     public async ValueTask<NccCardAuthorizationDecision> AuthorizeAsync(Guid terminalId,
         ReadOnlyMemory<byte> protectedRequest, CancellationToken cancellationToken)
@@ -66,7 +68,8 @@ internal sealed class ShadyBankCardAuthorizationProvider(HostPlatformDbContext d
                 var quoted = SyntheticLabCardAuthorizationProvider.EligibleQuotedAmount(quote);
                 if (quoted == null || quote.AppliedRatePlanVersionId is not { } version)
                     return Decline(new("quote_not_eligible", quote.Id, CallSequence: sequence));
-                candidate = new(quote.Id, version, messageType, sequence, quoted.Value, now, CapturePeriod(bank, binding, quote));
+                candidate = new(quote.Id, version, messageType, sequence, quoted.Value, now,
+                    CapturePeriod(bank, binding, quote), EnabledOperations(bank, binding));
             }
             else
             {
@@ -83,7 +86,7 @@ internal sealed class ShadyBankCardAuthorizationProvider(HostPlatformDbContext d
                     return Decline(new("quote_not_eligible", CallSequence: sequence, RateSource: "authorization_only", RatePlanVersionId: versionId));
                 // The host derived an initial charge, not a terminal-originated MT63 or uploaded call record.
                 candidate = new(null, versionId, messageType, sequence, initial, now,
-                    CaptureEnabled(bank, binding) ? 60 : null);
+                    SettlementEvidenceEnabled(bank, binding) ? 60 : null, EnabledOperations(bank, binding));
             }
             var claimed = await TryClaimSequenceAsync(terminalId, sequenceId, candidate, cancellationToken);
             if (claimed == null) return Decline(new("quote_already_used", CallSequence: sequence));
@@ -92,7 +95,7 @@ internal sealed class ShadyBankCardAuthorizationProvider(HostPlatformDbContext d
         if (quote == null) return Decline(new("quote_missing", CallSequence: sequence));
         var amount = SyntheticLabCardAuthorizationProvider.EligibleQuotedAmount(quote);
         if (amount == null) return Decline(new("quote_not_eligible", quote.Id, CallSequence: sequence));
-        var proposed = new Claim(quote.Id, messageType, sequence, amount.Value, CapturePeriod(bank, binding, quote));
+        var proposed = new Claim(quote.Id, messageType, sequence, amount.Value, CapturePeriod(bank, binding, quote), EnabledOperations(bank, binding));
         var requestId = QuoteRequestId(quote.Id);
         var claim = await TryClaimAsync(terminalId, requestId, proposed, cancellationToken);
         if (claim == null)
@@ -109,8 +112,8 @@ internal sealed class ShadyBankCardAuthorizationProvider(HostPlatformDbContext d
             Approved = true,
             AuthorizationReference = messageType == 2 ? Encoding.ASCII.GetBytes("SB" + code) : ReadOnlyMemory<byte>.Empty,
             ShadyBankEvidence = new("bank_approved", quote.Id, amount, sequence,
-                CaptureRequestId: CaptureEnabled(bank, binding) && claim.CapturePeriodSeconds is > 0 ? requestId : null,
-                CapturePeriodSeconds: CaptureEnabled(bank, binding) ? claim.CapturePeriodSeconds : null)
+                CaptureRequestId: SettlementEvidenceEnabled(bank, binding) && claim.CapturePeriodSeconds is > 0 ? requestId : null,
+                CapturePeriodSeconds: SettlementEvidenceEnabled(bank, binding) ? claim.CapturePeriodSeconds : null)
         };
     }
 
@@ -122,12 +125,12 @@ internal sealed class ShadyBankCardAuthorizationProvider(HostPlatformDbContext d
         var capturePeriod = claim.CapturePeriodSeconds;
         ShadyBankAuthorizationEvidence Evidence(string reason) => new(reason, claim.NativeQuoteId, claim.Amount,
             claim.CallSequence, source, claim.RatePlanVersionId,
-            reason == "bank_approved" && CaptureEnabled(bank, binding) && capturePeriod is > 0 ? requestId : null,
-            reason == "bank_approved" && CaptureEnabled(bank, binding) ? capturePeriod : null);
+            reason == "bank_approved" && SettlementEvidenceEnabled(bank, binding) && capturePeriod is > 0 ? requestId : null,
+            reason == "bank_approved" && SettlementEvidenceEnabled(bank, binding) ? capturePeriod : null);
         if (claim.NativeQuoteId is { } nativeId)
         {
             var nativeClaim = await TryClaimAsync(terminalId, requestId,
-                new(nativeId, claim.MessageType, claim.CallSequence, claim.Amount, capturePeriod), ct);
+                new(nativeId, claim.MessageType, claim.CallSequence, claim.Amount, capturePeriod, claim.SettlementOperations), ct);
             if (nativeClaim == null) return Decline(Evidence("quote_already_used"));
             capturePeriod = capturePeriod is > 0 && nativeClaim.CapturePeriodSeconds == capturePeriod ? capturePeriod : null;
         }
@@ -203,17 +206,31 @@ internal sealed class ShadyBankCardAuthorizationProvider(HostPlatformDbContext d
         catch (JsonException) { return null; }
     }
 
-    private static bool CaptureEnabled(ShadyBankAuthorizationOptions options, ShadyBankInstrumentBinding binding) =>
-        options.CaptureUploadedCalls && binding.AllowCaptureUploadedCalls && binding.TerminalClockOffsetMinutes is >= -840 and <= 840;
+    private static bool SettlementEvidenceEnabled(ShadyBankAuthorizationOptions options, ShadyBankInstrumentBinding binding) =>
+        EnabledOperations(options, binding) != 0;
+
+    private static int EnabledOperations(ShadyBankAuthorizationOptions options, ShadyBankInstrumentBinding binding) =>
+        binding.TerminalClockOffsetMinutes is not (>= -840 and <= 840) ? 0 :
+        (options.CaptureUploadedCalls && binding.AllowCaptureUploadedCalls ? 1 : 0) |
+        (options.ReleaseZeroChargeCalls && binding.AllowReleaseZeroChargeCalls ? 2 : 0);
+
+    private static bool ClaimAllows(int? operations, int? period, MerchantSettlementOperation operation)
+    {
+        // The earlier claim format retained a period only for capture. It never
+        // granted the new release permission. New claims retain each opt-in.
+        var mask = operations ?? (period is > 0 ? 1 : 0);
+        return mask is >= 0 and <= 3 && (mask & (operation == MerchantSettlementOperation.Capture ? 1 : 2)) != 0;
+    }
 
     private static int? CapturePeriod(ShadyBankAuthorizationOptions options, ShadyBankInstrumentBinding binding, CallRecord quote)
     {
-        if (!CaptureEnabled(options, binding) || quote.ResponseRaw.Length != HostPlatform.Protocols.Dlog.DlogRateWire.ResponseLength) return null;
+        if (!SettlementEvidenceEnabled(options, binding) || quote.ResponseRaw.Length != HostPlatform.Protocols.Dlog.DlogRateWire.ResponseLength) return null;
         var period = BinaryPrimitives.ReadUInt16LittleEndian(quote.ResponseRaw.AsSpan(2, 2));
         return period > 0 ? period : null;
     }
 
-    internal static bool MatchesCaptureClaim(AuditEvent row, Guid terminalId, string route, CardAuthorizationAuditDetail approval)
+    internal static bool MatchesCaptureClaim(AuditEvent row, Guid terminalId, string route, CardAuthorizationAuditDetail approval,
+        MerchantSettlementOperation operation)
     {
         if (row.Id != approval.CaptureRequestId || row.TerminalId != terminalId || row.Category != "ncc" ||
             approval.Provider != CardAuthorizationAudit.ShadyBankProvider || approval.Outcome != "approved" ||
@@ -226,7 +243,8 @@ internal sealed class ShadyBankCardAuthorizationProvider(HostPlatformDbContext d
                 var claim = JsonSerializer.Deserialize<Claim>(row.DetailJson, Json);
                 return claim != null && row.Id == QuoteRequestId(quoteId) && claim.QuoteId == quoteId &&
                     claim.MessageType == approval.MessageType && claim.CallSequence == approval.CallSequence &&
-                    claim.Amount == approval.QuotedAmountUsd && claim.CapturePeriodSeconds == approval.CapturePeriodSeconds;
+                    claim.Amount == approval.QuotedAmountUsd && claim.CapturePeriodSeconds == approval.CapturePeriodSeconds &&
+                    ClaimAllows(claim.SettlementOperations, claim.CapturePeriodSeconds, operation);
             }
             if (row.Action == SequenceClaimAction && approval.QuoteId == null && approval.RateSource == "authorization_only")
             {
@@ -235,7 +253,8 @@ internal sealed class ShadyBankCardAuthorizationProvider(HostPlatformDbContext d
                     claim.NativeQuoteId == null && claim.RatePlanVersionId == approval.RatePlanVersionId &&
                     claim.RatePlanVersionId != Guid.Empty && claim.MessageType == approval.MessageType &&
                     claim.CallSequence == approval.CallSequence && claim.Amount == approval.QuotedAmountUsd &&
-                    claim.CapturePeriodSeconds == approval.CapturePeriodSeconds;
+                    claim.CapturePeriodSeconds == approval.CapturePeriodSeconds &&
+                    ClaimAllows(claim.SettlementOperations, claim.CapturePeriodSeconds, operation);
             }
         }
         catch (JsonException) { return false; }

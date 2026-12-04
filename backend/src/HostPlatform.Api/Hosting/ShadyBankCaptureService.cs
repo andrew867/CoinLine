@@ -1,6 +1,6 @@
 namespace HostPlatform.Api.Hosting;
 
-/// <summary>External posting runs independently of the NCC receipt and transport timing.</summary>
+/// <summary>External capture and zero-charge recovery run independently of NCC receipt timing.</summary>
 internal sealed class ShadyBankCaptureService(IServiceScopeFactory scopes, ILogger<ShadyBankCaptureService> logger) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
@@ -19,7 +19,7 @@ internal sealed class ShadyBankCaptureService(IServiceScopeFactory scopes, ILogg
             catch (Exception ex)
             {
                 // Provider failures and database diagnostics may contain sensitive material.
-                logger.LogWarning("Scoped merchant capture pass failed ({ErrorType}).", ex.GetType().Name);
+                logger.LogWarning("Scoped merchant settlement pass failed ({ErrorType}).", ex.GetType().Name);
             }
         } while (await timer.WaitForNextTickAsync(stoppingToken));
     }
