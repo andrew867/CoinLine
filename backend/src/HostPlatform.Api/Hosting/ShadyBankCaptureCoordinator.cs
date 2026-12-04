@@ -93,7 +93,7 @@ internal sealed class ShadyBankCaptureCoordinator(HostPlatformDbContext db, IOpt
                 !await IsClosedSessionAsync(terminalId, authorizationSession, ct)) continue;
             var claim = await db.AuditEvents.AsNoTracking().SingleOrDefaultAsync(r => r.Id == requestId, ct);
             if (claim == null || claim.CreatedAtUtc > row.CreatedAtUtc || row.CreatedAtUtc - claim.CreatedAtUtc > MatchWindow ||
-                !ShadyBankCardAuthorizationProvider.MatchesCaptureClaim(claim, terminalId, binding.Destination, a)) continue;
+                !ShadyBankCardAuthorizationProvider.MatchesCaptureClaim(claim, terminalId, binding.Destination, a, operation)) continue;
             if (a.QuoteId is { } quoteId)
             {
                 var quote = await db.CallRecords.AsNoTracking().Include(q => q.Results)

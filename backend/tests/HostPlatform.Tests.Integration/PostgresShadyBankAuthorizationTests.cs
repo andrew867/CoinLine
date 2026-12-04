@@ -6,6 +6,7 @@ using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using HostPlatform.Api.Options;
 using HostPlatform.Domain;
 using HostPlatform.Infrastructure.Persistence;
@@ -181,7 +182,13 @@ public sealed class PostgresShadyBankAuthorizationTests
     }
 
     [PostgresIntegrationFact]
-    public async Task Charged_call_upload_posts_one_scoped_bank_receipt_after_retries()
+    public Task Charged_call_upload_posts_one_scoped_bank_receipt_after_retries() => VerifyChargedCaptureAsync(legacyClaims: false);
+
+    [PostgresIntegrationFact]
+    public Task Historical_capture_claim_format_preserves_capture_without_granting_zero_charge_release() =>
+        VerifyChargedCaptureAsync(legacyClaims: true);
+
+    private static async Task VerifyChargedCaptureAsync(bool legacyClaims)
     {
         const string route = "3335550123";
         var key = Guid.NewGuid().ToString("N");
@@ -238,6 +245,26 @@ public sealed class PostgresShadyBankAuthorizationTests
         Assert.Equal(0, (await Exchange(ManualCardLabTests.SyntheticAuthorizationRequest(route, 2, 52)))[1]);
         Assert.Equal(3, bank.Reservations.Count);
         Assert.Empty(bank.Captures);
+        if (legacyClaims)
+        {
+            // Materialize the earlier capture-only JSON format, without changing
+            // its request identity, quote, period, sequence or authorization time.
+            await using var scope = host.Services.CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService<HostPlatformDbContext>();
+            var claims = await db.AuditEvents.Where(row => row.TerminalId == terminal.Id &&
+                (row.Action == "merchant_authorization_claim" || row.Action == "merchant_authorization_sequence_claim")).ToListAsync();
+            Assert.NotEmpty(claims);
+            foreach (var claim in claims)
+            {
+                var body = JsonNode.Parse(claim.DetailJson)!.AsObject();
+                Assert.True(body.Remove("settlementOperations"));
+                claim.DetailJson = body.ToJsonString();
+            }
+            await db.SaveChangesAsync();
+            var current = host.Services.GetRequiredService<IOptions<CardPaymentOptions>>().Value.ShadyBankAuthorization;
+            current.ReleaseZeroChargeCalls = true;
+            current.Bindings.Single().AllowReleaseZeroChargeCalls = true;
+        }
         await Upload(Cdr(50, started, 0, 10, 0x44)); // genuine-shaped zero charge is not a debit
         await Upload(Cdr(52, started, 6, 10, 0x44)); // amount differs from the quote
         await Upload(Cdr(52, started, 5, 61, 0x44)); // beyond authorized period
@@ -245,6 +272,7 @@ public sealed class PostgresShadyBankAuthorizationTests
         await Upload(Cdr(99, started, 5, 10, 0x44)); // no matching reservation
         await Task.Delay(TimeSpan.FromSeconds(6));
         Assert.Empty(bank.Captures);
+        Assert.Empty(bank.ReleaseRequests);
         Assert.Empty((await List()).EnumerateArray());
         var valid = Cdr(52, started, 5, 10, 0x44);
         await Upload(valid); await Upload(valid);
