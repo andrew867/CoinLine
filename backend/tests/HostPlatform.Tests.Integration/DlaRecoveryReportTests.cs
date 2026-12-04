@@ -42,6 +42,25 @@ public sealed class DlaRecoveryReportTests
     public void Valid_two_session_recovery_is_accepted() =>
         IncomingDlaRecoveryReportService.ValidateSessions(ValidSessions(), Blocks, 2);
 
+    [Fact]
+    public void A_failed_retained_attempt_remains_reportable()
+    {
+        var sessions = ValidSessions();
+        sessions[1] = sessions[1] with { DeliveredBlocks = [], XmodemPacketsWritten = 2, XmodemPacketsAcknowledged = 1,
+            Success = false, CloseDisposition = "peer-closed" };
+        IncomingDlaRecoveryReportService.ValidateSessions(sessions, Blocks, 2);
+    }
+
+    [Fact]
+    public void A_third_attempt_after_a_failed_retained_attempt_remains_reportable()
+    {
+        var sessions = ValidSessions();
+        var failed = sessions[1] with { DeliveredBlocks = [], XmodemPacketsWritten = 2, XmodemPacketsAcknowledged = 1,
+            Success = false, CloseDisposition = "peer-closed" };
+        var third = sessions[1] with { SessionId = Guid.NewGuid(), Ordinal = 3, AcceptedAtUtc = Started.AddMinutes(3), ClosedAtUtc = Started.AddMinutes(4) };
+        IncomingDlaRecoveryReportService.ValidateSessions([sessions[0], failed, third], Blocks, 2);
+    }
+
     [Theory]
     [InlineData("second-reason-one")]
     [InlineData("second-cutoff")]

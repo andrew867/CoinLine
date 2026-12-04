@@ -72,10 +72,14 @@ public sealed class PostgresFirmwareConfigurationTransitionTests
     public Task Job_scoped_packet_two_interruption_records_two_session_recovery_report() =>
         Workflow(false, bindJob: true, serveJob: true, resumeAfterInterruption: true, configuredInterruption: true);
 
+    [PostgresIntegrationFact]
+    public Task Job_scoped_recovery_approval_rejects_a_cutoff_beyond_the_selected_transfer() =>
+        Workflow(false, bindJob: true, serveJob: true, configuredInterruption: true, rejectCutoffOnly: true);
+
     private static async Task Workflow(bool automatic, bool targetInstallContact = true, bool recover = false, bool bindJob = false,
         bool serveJob = false, bool cancelBeforeTransfer = false, bool resumeAfterInterruption = false, bool abandonAfterInterruption = false,
         bool remainingBlockRetry = false, bool legacyRemainderEvidence = false, bool restartRemainder = false,
-        bool configuredInterruption = false)
+        bool configuredInterruption = false, bool rejectCutoffOnly = false)
     {
         var probe = new TcpListener(IPAddress.Loopback, 0); probe.Start();
         var port = ((IPEndPoint)probe.LocalEndpoint).Port;
@@ -240,6 +244,18 @@ public sealed class PostgresFirmwareConfigurationTransitionTests
                 { rollbackNotes = notes, codeTransitionId = planId, maximumIncomingAttempts = 1, interruptAfterPackets = 2 });
                 Assert.Equal(HttpStatusCode.BadRequest, invalidRecovery.StatusCode);
             }
+            if (rejectCutoffOnly)
+            {
+                var packetCount = DlaXmodemStreamSender.RequiredPacketCount(CodeDownloadWire.SelectedBlocks(code).Length *
+                    (DlaCodeServerSession.DataHeaderSize + DlaCodeServerSession.LogicalBlockSize));
+                using var invalidCutoff = await client.PostAsJsonAsync(job1 + "/approve", new
+                    { rollbackNotes = notes, codeTransitionId = planId, maximumIncomingAttempts = 2, interruptAfterPackets = packetCount + 1 });
+                Assert.Equal(HttpStatusCode.BadRequest, invalidCutoff.StatusCode);
+                var unapproved = await client.GetFromJsonAsync<JsonElement>(job1);
+                Assert.Equal(JsonValueKind.Null, unapproved.GetProperty("approvedAtUtc").ValueKind);
+                File.Delete(file); Directory.Delete(Path.GetDirectoryName(file)!); storage.Delete();
+                return;
+            }
             var attempts = await Task.WhenAll(Approve(job1), Approve(job2));
             var winnerIndex = Assert.Single(Enumerable.Range(0, attempts.Length), index => attempts[index].IsSuccessStatusCode);
             Assert.Contains(attempts[1 - winnerIndex].StatusCode, new[] { HttpStatusCode.BadRequest, HttpStatusCode.Conflict });
@@ -279,6 +295,12 @@ public sealed class PostgresFirmwareConfigurationTransitionTests
                 await RejectIncoming(incoming);
             }
             await ExchangeDownload([8], [code]);
+            if (configuredInterruption)
+            {
+                var noAttempts = await client.GetFromJsonAsync<JsonElement>(winner + "/recovery-report");
+                Assert.Empty(noAttempts.GetProperty("sessions").EnumerateArray());
+                Assert.NotEqual("completed", noAttempts.GetProperty("finalDisposition").GetString());
+            }
             await RejectActivation();
             using (var rejected = await Approve(loser)) Assert.Equal(HttpStatusCode.BadRequest, rejected.StatusCode);
             if (serveJob)
