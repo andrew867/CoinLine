@@ -1491,7 +1491,8 @@ internal sealed class NccLinkProcessor(
         // subset or a different scheduled configuration as its starting set.
         if (!mandatoryFull)
         {
-            if (await TryStartScheduledBatchAsync(stream, terminalId, terminal, callIn, cashboxStatus))
+            if (await TryStartScheduledBatchAsync(stream, terminalId, terminal, callIn, cashboxStatus,
+                    ordinaryCraftData: allowAutomaticChangedRecords && !callIn))
                 return;
 
             var queued = await db.DownloadBatches.Include(batch => batch.TableSet)
@@ -1598,7 +1599,7 @@ internal sealed class NccLinkProcessor(
     }
 
     private async Task<bool> TryStartScheduledBatchAsync(NetworkStream stream, byte[] terminalId, Terminal terminal,
-        bool callIn, byte[]? cashboxStatus, bool exactCodeCancellationOnly = false)
+        bool callIn, byte[]? cashboxStatus, bool exactCodeCancellationOnly = false, bool ordinaryCraftData = false)
     {
         // A call can arrive while background preparation is committing. Re-read and claim its batch if it won.
         for (var attempt = 0; attempt < 2; attempt++)
@@ -1608,7 +1609,9 @@ internal sealed class NccLinkProcessor(
                 .Include(s => s.LastBatch).ThenInclude(b => b!.Items)
                 .FirstOrDefaultAsync(s => s.TerminalId == terminal.Id && s.AvailableAtUtc <= now
                     && s.CompletedAtUtc == null && s.CancelledAtUtc == null, stoppingToken);
-            if (schedule == null || (!callIn && (schedule.RecordNumbers != null
+            // An ordinary Craft refresh can claim its reviewed data selection.
+            // Code-only parameters still require the separate call-in path.
+            if (schedule == null || (!callIn && (schedule.RecordNumbers != null && !ordinaryCraftData
                 || await tables.FindCodeOnlyVersionAsync(schedule.TableSetId, stoppingToken) != null)))
                 return false;
             if (exactCodeCancellationOnly && !await FirmwareConfigurationTransitionService.IsExactDisabledCodeCancellation(db, tables, schedule, stoppingToken))
