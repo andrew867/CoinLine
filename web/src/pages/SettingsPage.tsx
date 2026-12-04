@@ -2,6 +2,7 @@ import type { FormEvent } from 'react'
 import { useEffect, useState } from 'react'
 import { ErrorBanner } from '../components/AppStates'
 import { FieldPreferencesPanel } from '../components/FieldPreferencesPanel'
+import { SerialModemSettingsPanel } from '../components/SerialModemSettingsPanel'
 import { apiFetch } from '../api/client'
 import { consoleSession } from '../api/consoleSession'
 import { readDownloadReviewPrompt, saveDownloadReviewPrompt } from '../api/downloadReviews'
@@ -109,6 +110,7 @@ export function SettingsPage() {
       {note && <p>{note}</p>}
 
       <FieldPreferencesPanel />
+      <SerialModemSettingsPanel />
 
       <section aria-labelledby="download-review-preference-heading">
         <h2 id="download-review-preference-heading">Download review prompts</h2>

@@ -1,0 +1,29 @@
+name: Serial modem host settings
+on:
+  pull_request:
+    paths: ["backend/**", ".github/workflows/serial-modem-host.yml"]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  native-host-settings:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "9.0.x"
+      - name: Observe native ports and qualify settings persistence and process boundaries
+        run: dotnet test backend/tests/HostPlatform.Tests.Integration/HostPlatform.Tests.Integration.csproj -c Release --filter FullyQualifiedName~SerialModemSettings --logger "console;verbosity=normal" --logger "trx;LogFileName=serial-host.trx" --results-directory backend/TestResults/serial-host
+      - name: Preserve original host outcomes
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: serial-host-${{ matrix.os }}
+          path: backend/TestResults/serial-host/*.trx
+          if-no-files-found: error
