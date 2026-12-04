@@ -204,7 +204,7 @@ public sealed class PostgresDownloadPreparationTests
             source.Versions.Add(CarrierSchedulerSpareFixture.Version(definition, bytes, number));
         }
         source.Versions.Single(row => row.TableDefinition!.TableNumber == 30).DependsOnTableDefinitionId =
-            source.Versions.Single(row => row.TableDefinition!.TableNumber == 26).TableDefinitionId;
+            source.Versions.Single(row => row.TableDefinition!.TableNumber == 26).TableDefinition!.Id;
         TableDistributionService.MarkPublished(source, ncc.Clock.GetUtcNow().UtcDateTime);
         await using (var scope = host.Services.CreateAsyncScope())
         {
