@@ -26,6 +26,8 @@ jobs:
       - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: "9.0.x"
+      - name: Fetch the exact reviewed source object
+        run: git fetch --no-tags --depth=1 origin e3550271312f0634fcfdc25fd0dec0f5ccdd54a7
       - name: Baseline and the three requested guard removals
         env:
           COINLINE_POSTGRES_AUTH_TEST_CONNECTION: Host=127.0.0.1;Port=${{ job.services.postgres.ports[5432] }};Database=guardtest;Username=guardtest;Password=synthetic-guard-postgres-only

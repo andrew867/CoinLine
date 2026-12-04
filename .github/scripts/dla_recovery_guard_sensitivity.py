@@ -13,6 +13,9 @@ delivery = Path('backend/src/HostPlatform.Api/Services/IncomingCodeDeliveryServi
 approval = Path('backend/src/HostPlatform.Api/Services/FirmwareJobOrchestrator.cs')
 test = Path('backend/tests/HostPlatform.Tests.Integration/PostgresFirmwareConfigurationTransitionTests.cs')
 original = {path: (root / path).read_bytes() for path in [delivery, approval, test]}
+(out / 'preflight.json').write_text(json.dumps({'expectedProductSource': BASE,
+    'experimentHead': subprocess.check_output(['git', 'rev-parse', 'HEAD']).decode().strip(),
+    'sourceSha256': {str(path): hashlib.sha256(data).hexdigest() for path, data in original.items()}}, indent=2) + '\n')
 for path, data in original.items():
     assert data == subprocess.check_output(['git', 'show', f'{BASE}:{path.as_posix()}'])
     (out / (path.name + '.original')).write_bytes(data)
