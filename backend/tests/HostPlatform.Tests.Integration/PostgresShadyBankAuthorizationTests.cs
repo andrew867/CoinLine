@@ -597,12 +597,22 @@ public sealed class PostgresShadyBankAuthorizationTests
     }
 
     [PostgresIntegrationFact]
-    public async Task Matched_zero_charge_upload_releases_one_reservation_through_the_product_lifecycle()
+    public Task Matched_zero_charge_upload_releases_one_reservation_through_the_product_lifecycle() =>
+        VerifyZeroChargeRecoveryAsync(invalidFirstReceipt: false);
+
+    [PostgresIntegrationFact]
+    public Task A_mismatched_release_receipt_stays_pending_and_retries_the_same_release_identity() =>
+        VerifyZeroChargeRecoveryAsync(invalidFirstReceipt: true);
+
+    private static async Task VerifyZeroChargeRecoveryAsync(bool invalidFirstReceipt)
     {
         const string route = "3335550123";
         var serviceKey = new string('K', 43);
         var instrument = new string('T', 43);
-        var bank = new BankFixture(serviceKey, instrument) { LoseFirstReleaseReply = true };
+        var bank = new BankFixture(serviceKey, instrument)
+        {
+            LoseFirstReleaseReply = !invalidFirstReceipt, MismatchFirstReleaseReceipt = invalidFirstReceipt
+        };
         var customer = new Customer { Name = "Zero charge fixture", Code = Guid.NewGuid().ToString("N")[..12] };
         var site = new Site { CustomerId = customer.Id, Name = "Isolated site", Code = "LAB" };
         var wireId = Guid.NewGuid().ToByteArray()[..5];
@@ -680,6 +690,19 @@ public sealed class PostgresShadyBankAuthorizationTests
         while (bank.ReleaseRequests.IsEmpty && DateTime.UtcNow < firstReleaseDeadline) await Task.Delay(100);
         // This assertion exposes the missing lifecycle consumer before waiting for its retry.
         Assert.NotEmpty(bank.ReleaseRequests);
+        using var firstResultDeadline = new CancellationTokenSource(TimeSpan.FromSeconds(6));
+        while (true)
+        {
+            await using var scope = host.Services.CreateAsyncScope();
+            var db = scope.ServiceProvider.GetRequiredService<HostPlatformDbContext>();
+            var pending = await db.MerchantCaptureIntents.AsNoTracking().SingleOrDefaultAsync(row => row.TerminalId == terminal.Id, firstResultDeadline.Token);
+            if (pending?.LastResult == (invalidFirstReceipt ? "invalid_response" : "http_error"))
+            {
+                Assert.Equal(MerchantCaptureStatus.Pending, pending.Status); Assert.Null(pending.ReleasedAtUtc);
+                Assert.Equal(1, pending.AttemptCount); break;
+            }
+            await Task.Delay(50, firstResultDeadline.Token);
+        }
         using var receiptDeadline = new CancellationTokenSource(TimeSpan.FromSeconds(45));
         MerchantCaptureIntent? intent;
         while (true)
@@ -733,6 +756,7 @@ public sealed class PostgresShadyBankAuthorizationTests
         public ConcurrentDictionary<Guid, Guid> Releases { get; } = new();
         public bool LoseFirstCaptureReply { get; init; }
         public bool LoseFirstReleaseReply { get; init; }
+        public bool MismatchFirstReleaseReceipt { get; init; }
         public string Mode { get; set; } = "approve";
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
         {
@@ -751,6 +775,8 @@ public sealed class PostgresShadyBankAuthorizationTests
                 ReleaseRequests.Add((requestId, releaseId));
                 var first = Releases.TryAdd(requestId, releaseId); Assert.Equal(releaseId, Releases[requestId]);
                 if (first && LoseFirstReleaseReply) return new HttpResponseMessage(HttpStatusCode.BadGateway);
+                if (first && MismatchFirstReleaseReceipt)
+                    return Reply(JsonSerializer.Serialize(new { status = "released", release_id = Guid.NewGuid(), reservation_status = "voided" }));
                 return Reply(JsonSerializer.Serialize(new { status = "released", release_id = releaseId, reservation_status = "voided" }));
             }
             if (request.RequestUri!.AbsolutePath == "/api/merchant/capture")
