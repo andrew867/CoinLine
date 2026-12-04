@@ -13,6 +13,18 @@ REQUIRED = {
     "Actual_failed_startup_receipt_survives_export_and_import_without_business_drift",
 }
 
+LIFECYCLE = {
+    "Configured_development_startup_and_restart_preserve_credentials_sessions_and_operational_rows",
+    "Generated_development_credential_is_delivered_once_and_survives_real_login_and_restart",
+    "Retired_development_credential_rotates_once_and_rejects_the_real_prior_password_and_session",
+    "Production_refuses_retired_only_startup_then_replaces_and_revokes_once_without_business_changes",
+    "Invalid_bootstrap_names_and_existing_name_collision_refuse_without_changing_persisted_accounts",
+    "Production_without_bootstrap_and_demo_disabled_development_create_no_implicit_account",
+    "Existing_administrator_ignores_one_time_bootstrap_settings_and_keeps_the_actual_session",
+    "Unavailable_failure_evidence_sink_preserves_the_original_startup_error_and_uncommitted_account_state",
+    "Explicit_reset_replays_once_refuses_missing_committed_receipt_and_rejects_superseded_requests",
+}
+
 
 def verify(path):
     namespace = {"t": "http://microsoft.com/schemas/VisualStudio/TeamTest/2010"}
@@ -28,8 +40,12 @@ def verify(path):
             or any(row.attrib.get("outcome") != "Passed" for row in results)):
         raise RuntimeError("The selected test run contains a failed, missing or skipped outcome")
     selected = []
-    for method in sorted(REQUIRED):
-        name = "HostPlatform.Tests.Integration.PostgresBootstrapFailureTests." + method
+    required = [("PostgresBootstrapFailureTests", method) for method in REQUIRED]
+    required += [("PostgresCredentialLifecycleTests", method) for method in LIFECYCLE]
+    required += [("PostgresStartupObservationTests",
+                  "Ordinary_production_bootstrap_and_restart_record_credential_effects_and_preserve_the_prior_session")]
+    for class_name, method in sorted(required):
+        name = "HostPlatform.Tests.Integration." + class_name + "." + method
         matches = [row for row in results if row.attrib.get("testName") == name]
         if len(matches) != 1:
             raise RuntimeError("A required bootstrap failure case is missing or ambiguous")

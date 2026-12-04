@@ -1,0 +1,73 @@
+{
+  "schemaVersion": 1,
+  "recipeId": "coinline-operational-graph-v1",
+  "customer": {
+    "code": "LAB",
+    "name": "Local lab"
+  },
+  "site": {
+    "code": "LAB1",
+    "name": "Lab service point"
+  },
+  "firmware": {
+    "label": "Graphical operational profile",
+    "buildId": "operational-v1",
+    "tableProfileId": "mtr2x-multipay-graphical-180-double-compressed"
+  },
+  "terminal": {
+    "displayName": "Graphical lab terminal",
+    "terminalFamilyId": "mtr20-multipay-graphical"
+  },
+  "configurationName": "Graphical operational configuration v1",
+  "recordNumbers": [
+    21,
+    26,
+    29,
+    30,
+    31,
+    33,
+    35,
+    49,
+    50,
+    58,
+    62,
+    72,
+    73,
+    85,
+    86,
+    92,
+    93,
+    131,
+    132,
+    133,
+    134,
+    135,
+    136,
+    137,
+    138,
+    139,
+    140,
+    141,
+    142,
+    143,
+    144,
+    145,
+    150,
+    151,
+    152,
+    155
+  ],
+  "recordLayouts": {
+    "93": "Later packed profile"
+  },
+  "ratePlanName": "Lab rated routes",
+  "routes": [
+    {
+      "destination": "3335550124",
+      "firstChargeMinor": 3,
+      "followingChargeMinor": 3,
+      "acceptNationalPrefix": true
+    }
+  ],
+  "bankProviderEnabled": false
+}

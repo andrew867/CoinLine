@@ -38,6 +38,7 @@ public sealed class SeedExecutionEvidence
         "active-seed-session-absent", "registry-nonempty", "development-environment", "development-user-absent",
         "retired-credential", "configured-development-credential", "enabled-admin-exists", "bootstrap-requested", "retired-enabled"];
     private readonly List<SeedProducerObservation> observations = [];
+    private readonly HashSet<string> requiredProducers = new(StringComparer.Ordinal);
     private readonly Stack<List<SeedPredicateObservation>> predicates = [];
     private readonly int graphIdentityVersion;
     private SeedCredentialEffects? credentialEffects;
@@ -65,6 +66,16 @@ public sealed class SeedExecutionEvidence
 
     public static bool Decide(SeedExecutionEvidence? evidence, string id, bool value) => evidence?.Decision(id, value) ?? value;
 
+    /// <summary>Declare selected producer calls independently of their observation emitter.</summary>
+    public void Require(params string[] producers)
+    {
+        var declared = SeedContractService.Producers.Select(row => row.Id)
+            .Append("InteractiveProvisioner").Append("GraphImport").ToHashSet(StringComparer.Ordinal);
+        if (producers.Any(id => !declared.Contains(id)))
+            throw new InvalidOperationException("Use a declared seed producer identity.");
+        requiredProducers.UnionWith(producers);
+    }
+
     public void BootstrapStage(string stage)
     {
         if (stage is not ("account-read" or "credential-validation" or "account-write" or "credential-delivery"))
@@ -74,6 +85,7 @@ public sealed class SeedExecutionEvidence
 
     public async Task RunBootstrapAsync(HostPlatformDbContext db, Func<Task> action, CancellationToken ct)
     {
+        Require("OperatorAccountBootstrap");
         // Credential values remain in memory only. The normalized graph omits
         // these fields, so a stable graph fingerprint cannot prove preservation.
         // Bootstrap reads account rows only, independent of operational history size.
@@ -187,6 +199,14 @@ public sealed class SeedExecutionEvidence
 
     public SeedExecutionReceipt Receipt(string entryPoint)
     {
+        // Enforce this run's selected calls before committing its receipt. Old
+        // imported partial receipts retain their original validation and shape.
+        foreach (var producer in requiredProducers.Order(StringComparer.Ordinal))
+        {
+            var count = observations.Count(row => row.Id == producer);
+            if (count == 0) throw new InvalidOperationException($"Missing required seed producer observation: {producer}.");
+            if (count != 1) throw new InvalidOperationException($"Duplicate required seed producer observation: {producer}.");
+        }
         var identity = SeedArtifactIdentity.Read();
         var startup = entryPoint == "api-startup";
         var failed = entryPoint == "api-startup-failed";

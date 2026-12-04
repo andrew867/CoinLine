@@ -33,7 +33,53 @@ jobs:
           COINLINE_POSTGRES_AUTH_TEST_CONNECTION: Host=127.0.0.1;Port=${{ job.services.postgres.ports[5432] }};Database=starter;Username=starter;Password=synthetic-starter-postgres-only
           COINLINE_TEST_COMPLETE_SEED_INPUT: ${{ runner.temp }}/complete-input
           COINLINE_TEST_DEMO_BUNDLE_DIR: ${{ runner.temp }}/complete-input/demo-bundle
-        run: dotnet test backend/tests/HostPlatform.Tests.Integration/HostPlatform.Tests.Integration.csproj -c Release --filter "FullyQualifiedName~SeedContractTests.Complete_|FullyQualifiedName~DemoConfigurationSeedTests.Locally_supplied_bundle" --logger "console;verbosity=normal"
+        run: |
+          dotnet test backend/tests/HostPlatform.Tests.Integration/HostPlatform.Tests.Integration.csproj -c Release --filter "FullyQualifiedName~SeedContractTests.Complete_|FullyQualifiedName~DemoConfigurationSeedTests.Locally_supplied_bundle|FullyQualifiedName~DemoConfigurationSeedTests.Expanded_bundle_selects_populated_defaults_and_retains_all_reference_payloads|FullyQualifiedName~DemoConfigurationSeedTests.Expanded_bundle_refuses_a_blank_selected_alias_invalid_free_route_or_missing_overlay|FullyQualifiedName~DemoConfigurationSeedTests.Complete_profile_separated_bundle_requires_exact_records_and_digest|FullyQualifiedName~DemoConfigurationSeedTests.Configured_startup_seeds_default_drafts_and_preserves_existing_operator_edits_and_assignments|FullyQualifiedName~DemoConfigurationSeedTests.Expanded_startup_retires_exact_initial_export_and_preserves_an_edited_initial_draft" --logger "console;verbosity=normal" --logger "trx;LogFileName=starter-importers.trx" --results-directory artifacts/starter-importers
+          python - <<'PY'
+          import hashlib
+          import json
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+
+          required = [
+              "Expanded_bundle_selects_populated_defaults_and_retains_all_reference_payloads",
+              "Expanded_bundle_refuses_a_blank_selected_alias_invalid_free_route_or_missing_overlay",
+              "Complete_profile_separated_bundle_requires_exact_records_and_digest",
+              "Configured_startup_seeds_default_drafts_and_preserves_existing_operator_edits_and_assignments",
+              "Expanded_startup_retires_exact_initial_export_and_preserves_an_edited_initial_draft",
+          ]
+          path = Path("artifacts/starter-importers/starter-importers.trx")
+          root = ET.parse(path).getroot()
+          methods = {
+              test.attrib["id"]: test.find("{*}TestMethod").attrib["name"]
+              for test in root.findall(".//{*}UnitTest")
+          }
+          outcomes = {}
+          for name in required:
+              matches = [
+                  result.attrib["outcome"]
+                  for result in root.findall(".//{*}UnitTestResult")
+                  if methods.get(result.attrib["testId"]) == name
+              ]
+              if matches != ["Passed"]:
+                  raise SystemExit(f"Required importer outcome {name}: {matches}")
+              outcomes[name] = matches[0]
+          report = {
+              "schema": "coinline.supported-importer-outcomes.v1",
+              "trxSha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+              "requiredCases": outcomes,
+          }
+          path.with_name("required-importer-outcomes.json").write_text(json.dumps(report, indent=2) + "\n")
+          print(json.dumps(report))
+          PY
+      - name: Retain exact supported importer outcomes
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: starter-importer-results
+          path: artifacts/starter-importers/
+          if-no-files-found: error
+          retention-days: 14
       - name: Preserve stored-value field and retained-bit semantics
         run: dotnet test backend/tests/HostPlatform.Tests.Unit/HostPlatform.Tests.Unit.csproj -c Release --filter FullyQualifiedName~NativeTableStoredValueTests --logger "console;verbosity=normal"
   detached-complete-recipe:
