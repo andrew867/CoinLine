@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Data.Common;
 using System.Diagnostics;
 using System.Text.RegularExpressions;
+using System.Runtime.InteropServices;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -72,21 +73,30 @@ public sealed class SeedContractTests
         var childRoot = Environment.GetEnvironmentVariable(childVariable);
         if (childRoot != null)
         {
-            File.WriteAllText(Path.Combine(childRoot, "export-entered"), "entered");
-            SeedContractFiles.Export(childRoot, new SeedContractManifest
+            var package = new SeedContractManifest
             {
                 Records = [new SeedEntityRecord { Entity = nameof(TablePayload), LogicalId = "file-limit/payload",
                     Values = new() { [nameof(TablePayload.RawContent)] = JsonSerializer.SerializeToElement(new byte[8 * 1024 * 1024]) } }]
-            });
+            };
+            File.WriteAllText(Path.Combine(childRoot, "export-entered"), "entered");
+            var noCore = new FileLimit { Current = 0, Maximum = 0 };
+            var limit = new FileLimit { Current = 65536, Maximum = 65536 };
+            Assert.Equal(0, SetResourceLimit(4, in noCore)); // Linux RLIMIT_CORE
+            Assert.Equal(0, SetResourceLimit(1, in limit)); // Linux RLIMIT_FSIZE, bytes
+            try { SeedContractFiles.Export(childRoot, package); }
+            catch (IOException error)
+            {
+                File.WriteAllText(Path.Combine(childRoot, "write-error.json"), JsonSerializer.Serialize(new { error.Message, error.HResult }));
+                throw;
+            }
             return;
         }
         var root = Path.Combine(Path.GetTempPath(), "coinline-seed-file-limit", Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(root);
-        var start = new ProcessStartInfo("/bin/bash") { RedirectStandardOutput = true, RedirectStandardError = true };
-        start.ArgumentList.Add("-c");
-        start.ArgumentList.Add("ulimit -c 0; ulimit -f 64; exec dotnet vstest \"$1\" --TestCaseFilter:FullyQualifiedName=HostPlatform.Tests.Integration.SeedContractTests.Export_file_size_failure_cannot_leave_a_partial_digest_named_payload");
-        start.ArgumentList.Add("seed-publication-file-limit");
+        var start = new ProcessStartInfo("dotnet") { RedirectStandardOutput = true, RedirectStandardError = true };
+        start.ArgumentList.Add("vstest");
         start.ArgumentList.Add(typeof(SeedContractTests).Assembly.Location);
+        start.ArgumentList.Add("--TestCaseFilter:FullyQualifiedName=HostPlatform.Tests.Integration.SeedContractTests.Export_file_size_failure_cannot_leave_a_partial_digest_named_payload");
         start.Environment[childVariable] = root;
         using var process = Process.Start(start)!;
         var output = process.StandardOutput.ReadToEndAsync();
@@ -94,14 +104,27 @@ public sealed class SeedContractTests
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
         try { await process.WaitForExitAsync(timeout.Token); }
         catch { process.Kill(entireProcessTree: true); throw; }
-        File.WriteAllText(Path.Combine(root, "child-output.log"), await output + await errors);
-        Assert.True(File.Exists(Path.Combine(root, "export-entered")), "The child must enter the actual export before the fault.");
+        var childOutput = await output + await errors;
+        File.WriteAllText(Path.Combine(root, "child-output.log"), childOutput);
+        Assert.True(File.Exists(Path.Combine(root, "export-entered")), "The child must enter the actual export before the fault. " + childOutput);
         Assert.NotEqual(0, process.ExitCode);
+        var payloadDirectory = Path.Combine(root, "payloads");
+        var incomplete = Directory.Exists(payloadDirectory) ? Directory.GetFiles(payloadDirectory, "*.pending") : [];
+        var extent = incomplete.Select(path => new FileInfo(path).Length).ToArray();
+        var errorPath = Path.Combine(root, "write-error.json");
+        var errorText = File.Exists(errorPath) ? File.ReadAllText(errorPath) : "";
+        Assert.True(extent.Contains(65536L) || errorText.Contains("File too large", StringComparison.OrdinalIgnoreCase),
+            "Require an actual payload write at the OS limit or an explicit file-too-large error. " + childOutput + errorText);
         var finalName = SeedContractFiles.Digest(new byte[8 * 1024 * 1024]) + ".bin";
         Assert.False(File.Exists(Path.Combine(root, "payloads", finalName)));
         Assert.False(File.Exists(Path.Combine(root, "manifest.json")));
-        Console.WriteLine($"Actual child export hit the OS file-size limit, exit {process.ExitCode}; no final payload or manifest was published.");
+        Console.WriteLine($"Actual export file-size failure: child exit {process.ExitCode}, pending lengths [{string.Join(',', extent)}], error {errorText}; no final payload or manifest published.");
     }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct FileLimit { public ulong Current; public ulong Maximum; }
+    [DllImport("libc", EntryPoint = "setrlimit", SetLastError = true)]
+    private static extern int SetResourceLimit(int resource, in FileLimit limit);
 
     [PostgresIntegrationFact]
     public async Task Export_refuses_existing_truncated_or_corrupt_digest_named_payloads_without_overwriting_them()
