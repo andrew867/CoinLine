@@ -8,7 +8,7 @@ on:
       - "fixtures/**"
       - ".github/workflows/backend.yml"
   pull_request:
-    branches: [main, codex/coinline-seed-producer-receipts]
+    branches: [main, codex/coinline-complete-seed-recipe, codex/coinline-seed-producer-receipts]
     paths:
       - "backend/**"
       - "fixtures/**"

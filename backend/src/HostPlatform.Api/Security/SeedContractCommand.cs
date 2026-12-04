@@ -4,12 +4,20 @@ using HostPlatform.Domain;
 using HostPlatform.Infrastructure;
 using HostPlatform.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
+using Npgsql.EntityFrameworkCore.PostgreSQL.Infrastructure;
 
 namespace HostPlatform.Api.Security;
 
 /// <summary>Explicit local-console commands; no HTTP endpoint exposes package contents or login receipts.</summary>
 public static class SeedContractCommand
 {
+    public const int MaxBatchSize = 100;
+
+    public static void ConfigurePostgres(NpgsqlDbContextOptionsBuilder postgres, string? command)
+    {
+        if (command == "apply") postgres.MaxBatchSize(MaxBatchSize);
+    }
+
     public static async Task<bool> RunAsync(WebApplication app, CancellationToken ct = default)
     {
         var command = app.Configuration["seed-command"];
@@ -21,12 +29,29 @@ public static class SeedContractCommand
         SeedContractFiles.EnsurePrivateDirectory(receiptPath);
         await using var scope = app.Services.CreateAsyncScope();
         var db = scope.ServiceProvider.GetRequiredService<HostPlatformDbContext>();
-        if (command == "apply") await db.Database.MigrateAsync(ct);
         if (command == "apply")
         {
             var manifest = SeedContractFiles.ReadManifest(path);
-            await SeedContractService.ApplyAsync(db, manifest, path,
-                token => ProvisionAsync(db, manifest.InteractiveUsername, Path.Combine(receiptPath, "login.json"), false, token), ct);
+            // Migrations manage their own transactions. A session lock covers the baseline check and migration,
+            // then the existing import transaction takes the same advisory key on this open connection.
+            await db.Database.OpenConnectionAsync(ct);
+            var locked = false;
+            try
+            {
+                await db.Database.ExecuteSqlRawAsync("SELECT pg_advisory_lock(764622613901)", ct);
+                locked = true;
+                await DatabaseBaseline.MigrateAsync(db, ct);
+                await SeedContractService.ApplyAsync(db, manifest, path,
+                    token => ProvisionAsync(db, manifest.InteractiveUsername, Path.Combine(receiptPath, "login.json"), false, token), ct);
+            }
+            finally
+            {
+                try
+                {
+                    if (locked) await db.Database.ExecuteSqlRawAsync("SELECT pg_advisory_unlock(764622613901)", CancellationToken.None);
+                }
+                finally { await db.Database.CloseConnectionAsync(); }
+            }
         }
         else if (command == "export") await SeedContractService.ExportAsync(db, path, ct);
         else if (command == "reset-login")
