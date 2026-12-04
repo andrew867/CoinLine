@@ -60,7 +60,8 @@ public static class SeedContractGraph
     private static async Task<object[]> ReadSet<T>(HostPlatformDbContext db, CancellationToken ct) where T : class =>
         (await db.Set<T>().AsNoTracking().ToArrayAsync(ct)).Cast<object>().ToArray();
 
-    public static bool IsOwnership(Row row) => row.Entity is AuditEvent { Category: "seed-contract", Resource: "coinline-backend-v1" };
+    public static bool IsOwnership(Row row) => row.Entity is AuditEvent { Resource: "coinline-backend-v1" } audit &&
+        audit.Category is "seed-contract" or SeedExecutionEvidence.Category;
 
     public static List<(Row Row, SeedEntityRecord Record)> Capture(List<Row> source, int identityVersion = 1)
     {
@@ -134,6 +135,13 @@ public static class SeedContractGraph
     {
         var values = record.Values.Where(pair => !HiddenFingerprint.Contains(pair.Key)).ToDictionary(pair => pair.Key, pair => pair.Value);
         return SeedContractJson.Hash(new { record.Entity, values, record.References });
+    }
+
+    internal static string RuntimeFingerprint(Row row)
+    {
+        var values = row.Type.GetProperties().Where(property => !property.IsPrimaryKey() && !HiddenFingerprint.Contains(property.Name))
+            .ToDictionary(property => property.Name, property => JsonSerializer.SerializeToElement(row.Read(property.Name), property.ClrType));
+        return SeedContractJson.Hash(new { Entity = row.Name, values });
     }
 
     public static void ValidateUtcValues(HostPlatformDbContext db, SeedContractManifest manifest)

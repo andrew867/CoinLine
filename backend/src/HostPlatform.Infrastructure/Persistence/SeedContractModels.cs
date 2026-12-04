@@ -22,6 +22,8 @@ public sealed class SeedContractManifest
     public List<SeedEntityRecord> Records { get; set; } = [];
     public string? RecordsSha256 { get; set; }
     public string? DemoBundleDirectory { get; set; }
+    public List<SeedExecutionReceipt> ExecutionReceipts { get; set; } = [];
+    public string? ExecutionReceiptsSha256 { get; set; }
     public string? StarterRecipe { get; set; }
     public SeedStarterProvenance? StarterProvenance { get; set; }
 
@@ -37,6 +39,11 @@ public sealed class SeedContractManifest
             throw new InvalidOperationException("Seed record manifest digest mismatch.");
         if (Records.Select(r => r.LogicalId).Distinct().Count() != Records.Count)
             throw new InvalidOperationException("Duplicate seed logical identity.");
+        if (ExecutionReceipts.Count != 0 && (Records.Count == 0 || ExecutionReceiptsSha256 != SeedContractJson.Hash(ExecutionReceipts)))
+            throw new InvalidOperationException("Seed execution receipt digest mismatch.");
+        if (ExecutionReceipts.Select(row => row.RunId).Distinct().Count() != ExecutionReceipts.Count)
+            throw new InvalidOperationException("Duplicate seed execution receipt identity.");
+        ExecutionReceipts.ForEach(SeedExecutionEvidence.Validate);
         if (StarterRecipe != null && (StarterRecipe != CompleteStarterSeed.RecipeId || !EnableDemoData ||
             DemoBundleDirectory != "demo-bundle" || Records.Count != 0 || StarterProvenance != null || GraphIdentityVersion != 2))
             throw new InvalidOperationException("The complete starter recipe requires a new demo graph and its complete native bundle.");
@@ -81,6 +88,7 @@ public sealed record SeedContractReport(int SchemaVersion, string ContractId, Se
     SeedStarterProvenance? StarterProvenance = null)
 {
     public int GraphIdentityVersion { get; init; } = 1;
+    public SeedExecutionReceipt[] ExecutionReceipts { get; init; } = [];
 }
 
 public static class SeedContractJson

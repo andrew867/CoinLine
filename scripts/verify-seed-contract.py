@@ -32,6 +32,8 @@ def verify():
     parser = argparse.ArgumentParser()
     parser.add_argument("--capture-session", action="store_true")
     parser.add_argument("--verify-reset", action="store_true")
+    parser.add_argument("--stage-execution-recovery", action="store_true")
+    parser.add_argument("--verify-execution-recovery", action="store_true")
     args = parser.parse_args()
     base = os.environ.get("COINLINE_SEED_API_URL", "http://127.0.0.1:15006")
     root = Path(os.environ.get("COINLINE_SEED_RECEIPTS", "/var/coinline/payloads/seed/receipts"))
@@ -40,6 +42,18 @@ def verify():
         raise RuntimeError("Interactive login receipt permissions are not private")
     receipt = json.loads((root / "login.json").read_text())
     report = json.loads((root / "seed-report.json").read_text())
+    if args.stage_execution_recovery or args.verify_execution_recovery:
+        execution_receipt = report["executionReceipts"][0]
+        import uuid
+        identity = str(uuid.UUID(execution_receipt["runId"]))
+        current = root / "executions" / (identity + ".json")
+        retained = current.with_suffix(".json.retained")
+        if args.stage_execution_recovery:
+            if retained.exists():
+                raise RuntimeError("Recovery acceptance evidence already exists; it was preserved")
+            current.rename(retained)
+        elif not current.exists() or current.read_bytes() != retained.read_bytes():
+            raise RuntimeError("Committed execution receipt was not recovered byte-for-byte")
     for attempt in range(60):
         try:
             status, _ = request(base, "/health")

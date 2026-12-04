@@ -1,0 +1,158 @@
+using System.Reflection;
+using System.Security.Cryptography;
+using System.Text.RegularExpressions;
+using HostPlatform.Domain;
+
+namespace HostPlatform.Infrastructure.Persistence;
+
+public sealed record SeedPredicateObservation(string Id, bool Value);
+public sealed record SeedObservedChange(string? LogicalId, string RowIdSha256, string Entity, string Kind, string? Before, string? After);
+public sealed record SeedObservedMembership(string Entity, int Before, int After);
+public sealed record SeedProducerObservation(string Id, string Outcome, SeedPredicateObservation[] Predicates,
+    SeedObservedChange[] Changes)
+{
+    public SeedObservedMembership[] Membership { get; init; } = [];
+}
+public sealed record SeedExecutionReceipt(int SchemaVersion, Guid RunId, string EntryPoint, string? SourceCommit,
+    string SourceInventorySha256, string CoverageStatus, string[] UnobservedProducers,
+    SeedProducerObservation[] Observations)
+{
+    public int GraphIdentityVersion { get; init; } = 1;
+}
+
+/// <summary>Observed control flow and normalized row changes, without row values or credentials.</summary>
+public sealed class SeedExecutionEvidence
+{
+    public const string Category = "seed-execution";
+    private static readonly HashSet<string> PredicateIds = ["demo-enabled", "missing-descriptions", "terminal-absent",
+        "set-absent", "definition-absent", "assignment-exists", "product-exists", "smartcard-type-exists",
+        "orphan-balances", "account-exists", "issuance-prerequisite-absent", "plan-absent", "version-absent",
+        "rules-absent", "publication-required", "destination-absent", "classes-absent", "code-exists",
+        "active-seed-session-absent", "registry-nonempty"];
+    private readonly List<SeedProducerObservation> observations = [];
+    private readonly Stack<List<SeedPredicateObservation>> predicates = [];
+    private readonly int graphIdentityVersion;
+    public Guid RunId { get; } = Guid.NewGuid();
+
+    public SeedExecutionEvidence(int graphIdentityVersion = 1)
+    {
+        if (graphIdentityVersion is not (1 or 2)) throw new InvalidOperationException("Unsupported seed graph identity version.");
+        this.graphIdentityVersion = graphIdentityVersion;
+    }
+
+    public bool Decision(string id, bool value)
+    {
+        if (predicates.Count == 0) throw new InvalidOperationException("A seed predicate needs an observed producer scope.");
+        if (!PredicateIds.Contains(id))
+            throw new InvalidOperationException("Use a controlled seed predicate identity.");
+        predicates.Peek().Add(new(id, value));
+        return value;
+    }
+
+    public static bool Decide(SeedExecutionEvidence? evidence, string id, bool value) => evidence?.Decision(id, value) ?? value;
+
+    public async Task RunAsync(HostPlatformDbContext db, string producer, Func<Task> action, CancellationToken ct)
+    {
+        var before = await SnapshotAsync(db, ct);
+        var decisions = new List<SeedPredicateObservation>();
+        predicates.Push(decisions);
+        try
+        {
+            await action();
+            var after = await SnapshotAsync(db, ct);
+            var changes = Changes(before, after);
+            observations.Add(new(producer, changes.Length == 0 ? "executed-unchanged" : "executed-changed",
+                decisions.ToArray(), changes)
+            {
+                Membership = before.Values.Select(row => row.Entity).Union(after.Values.Select(row => row.Entity)).Order(StringComparer.Ordinal)
+                    .Select(entity => new SeedObservedMembership(entity, before.Values.Count(row => row.Entity == entity),
+                        after.Values.Count(row => row.Entity == entity))).ToArray()
+            });
+        }
+        finally { predicates.Pop(); }
+    }
+
+    private sealed record SnapshotRow(string Entity, string? LogicalId, string Hash);
+    private static string RowKey(SeedContractGraph.Row row) => SeedContractJson.Hash(new { Entity = row.Name, row.RuntimeId });
+
+    private async Task<Dictionary<string, SnapshotRow>> SnapshotAsync(HostPlatformDbContext db, CancellationToken ct)
+    {
+        var rows = (await SeedContractGraph.ReadAllAsync(db, ct)).Where(row => !SeedContractGraph.IsOwnership(row)).ToList();
+        var installed = await SeedContractService.FindAsync(db, ct);
+        var selected = installed == null ? rows.Where(row => SeedContractGraph.IdentityFields.ContainsKey(row.Name)).ToList()
+            : rows.Where(row => installed.Value.State.Rows.Any(owned => owned.Entity == row.Name && owned.RuntimeId == row.RuntimeId)).ToList();
+        var logical = new Dictionary<string, (string Id, string Hash)>();
+        try
+        {
+            foreach (var (row, record) in SeedContractGraph.Capture(selected, installed?.State.GraphIdentityVersion ?? graphIdentityVersion))
+                logical.Add(RowKey(row), (record.LogicalId, SeedContractGraph.Fingerprint(record)));
+        }
+        catch (InvalidOperationException)
+        {
+            // An unowned runtime graph need not have unique seed identities.
+            // Measure every row by its run-local identity instead of adopting it.
+            logical.Clear();
+        }
+        return rows.ToDictionary(RowKey, row => logical.TryGetValue(RowKey(row), out var mapped)
+            ? new SnapshotRow(row.Name, mapped.Id, mapped.Hash)
+            : new SnapshotRow(row.Name, null, SeedContractGraph.RuntimeFingerprint(row)));
+    }
+
+    private static SeedObservedChange[] Changes(Dictionary<string, SnapshotRow> before,
+        Dictionary<string, SnapshotRow> after) => before.Keys.Union(after.Keys).Order(StringComparer.Ordinal)
+        .Where(id => !before.TryGetValue(id, out var left) || !after.TryGetValue(id, out var right) || left != right)
+        .Select(id => new SeedObservedChange(after.TryGetValue(id, out var current) ? current.LogicalId : before[id].LogicalId,
+            id, after.TryGetValue(id, out current) ? current.Entity : before[id].Entity,
+            !before.ContainsKey(id) ? "added" : !after.ContainsKey(id) ? "removed" : "changed",
+            before.TryGetValue(id, out var previous) ? previous.Hash : null, after.TryGetValue(id, out current) ? current.Hash : null)).ToArray();
+
+    public SeedExecutionReceipt Receipt(string entryPoint)
+    {
+        var assembly = typeof(SeedExecutionEvidence).Assembly;
+        var version = assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "";
+        var commit = Regex.Match(version, @"\+([a-fA-F0-9]{40})(?:\.|$)");
+        using var stream = assembly.GetManifestResourceStream("SeedSourceInventory")
+            ?? throw new InvalidOperationException("The reviewed seed source inventory is missing from this artifact.");
+        var digest = Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant();
+        // Producer scopes are implemented before the full branch/entrypoint coverage gate.
+        // Never convert an aggregate observation into a claim of complete branch coverage.
+        return new(2, RunId, entryPoint, commit.Success ? commit.Groups[1].Value.ToLowerInvariant() : null, digest,
+            "partial-producer-observations", SeedContractService.Producers.Select(row => row.Id)
+                .Except(observations.Select(row => row.Id)).Order(StringComparer.Ordinal).ToArray(), observations.ToArray())
+            { GraphIdentityVersion = graphIdentityVersion };
+    }
+
+    public static void Validate(SeedExecutionReceipt receipt)
+    {
+        static bool Hash(string? value, int length = 64) => value?.Length == length && value.All(ch => ch is >= '0' and <= '9' or >= 'a' and <= 'f');
+        var producers = SeedContractService.Producers.Select(row => row.Id).Append("InteractiveProvisioner").Append("GraphImport").ToHashSet();
+        var entities = typeof(Customer).Assembly.GetTypes().Where(type => type.IsClass && type.Namespace == "HostPlatform.Domain")
+            .Select(type => type.Name).ToHashSet();
+        if (receipt == null || receipt.SchemaVersion != 2 || receipt.RunId == Guid.Empty || receipt.GraphIdentityVersion is not (1 or 2) ||
+            receipt.EntryPoint is not ("console-apply" or "console-repeat" or "console-import") ||
+            receipt.CoverageStatus != "partial-producer-observations" ||
+            !Hash(receipt.SourceInventorySha256) || receipt.UnobservedProducers == null || receipt.Observations == null ||
+            receipt.SourceCommit != null && !Hash(receipt.SourceCommit, 40) ||
+            receipt.UnobservedProducers.Any(id => !producers.Contains(id)) ||
+            receipt.Observations.Any(row => row == null || !producers.Contains(row.Id) || row.Predicates == null || row.Changes == null || row.Membership == null ||
+                row.Outcome is not ("executed-unchanged" or "executed-changed") ||
+                row.Predicates.Any(predicate => predicate == null || !PredicateIds.Contains(predicate.Id)) ||
+                row.Membership.Any(member => member == null || !entities.Contains(member.Entity) || member.Before < 0 || member.After < 0) ||
+                row.Changes.Any(change => change == null || !entities.Contains(change.Entity) || !Hash(change.RowIdSha256) ||
+                    change.LogicalId != null && (!SeedContractGraph.IdentityFields.ContainsKey(change.Entity) ||
+                        !Regex.IsMatch(change.LogicalId, "^coinline\\.v1/" + change.Entity + "/[a-f0-9]{24}$")) ||
+                    change.Kind is not ("added" or "removed" or "changed") ||
+                    change.Before != null && !Hash(change.Before) || change.After != null && !Hash(change.After))))
+            throw new InvalidOperationException("Invalid sanitized seed execution receipt.");
+    }
+
+    public static void Persist(HostPlatformDbContext db, SeedExecutionReceipt receipt)
+    {
+        Validate(receipt);
+        db.AuditEvents.Add(new AuditEvent
+        {
+            Category = Category, Action = "observed", Resource = SeedContractService.ContractId,
+            CorrelationId = receipt.RunId.ToString("D"), DetailJson = SeedContractJson.Serialize(receipt)
+        });
+    }
+}

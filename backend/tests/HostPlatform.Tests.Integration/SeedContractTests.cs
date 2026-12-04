@@ -385,6 +385,11 @@ public sealed class SeedContractTests
         var report = await SeedContractService.ReportAsync(harness.Db);
         Assert.Empty(report.Drift); Assert.Empty(report.UnownedRows);
         Assert.Equal(2, report.GraphIdentityVersion);
+        var execution = Assert.Single(report.ExecutionReceipts);
+        Assert.Equal(2, execution.GraphIdentityVersion);
+        var observedStarter = Assert.Single(execution.Observations, row => row.Id == "CompleteStarterSeed");
+        Assert.Contains(observedStarter.Changes, row => row.Entity == nameof(TableSet) && row.Kind == "added");
+        Assert.All(observedStarter.Changes, row => Assert.NotNull(row.LogicalId));
         Assert.Equal(17, report.StarterProvenance!.Inputs.Length);
         Assert.Equal(9, report.StarterProvenance.Catalogues.Single(row => row.Id == "smartcard-application-reference-v1").Count);
         Assert.All(report.StarterProvenance.Inputs.Where(row => row.Group == "card-carrier-templates"), row => Assert.False(row.InstallEligible));
