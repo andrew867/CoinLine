@@ -148,6 +148,112 @@ public sealed class SerialModemSettingsTests
     }
 
     [Fact]
+    public void A_disabled_save_cannot_store_an_unlisted_device_for_later_enablement()
+    {
+        var fixture = new Fixture();
+        fixture.Settings.Save(fixture.Configuration);
+        var before = File.ReadAllBytes(fixture.Path);
+        var error = Assert.Throws<ArgumentException>(() => fixture.Settings.Save(fixture.Configuration with { PortName = "unlisted-device" }));
+        Assert.Contains("unavailable", error.Message);
+        Assert.Equal(before, File.ReadAllBytes(fixture.Path));
+        fixture.Settings.Save(fixture.Configuration with { PortName = null });
+        Assert.Null(fixture.Settings.Read().PortName);
+    }
+
+    [Theory]
+    [InlineData("http://localhost")]
+    [InlineData("host/path")]
+    [InlineData("host:4000")]
+    [InlineData("host name")]
+    public void Ncc_destination_rejects_non_host_values_without_changing_the_file(string host)
+    {
+        var fixture = new Fixture();
+        fixture.Settings.Save(fixture.Configuration);
+        var before = File.ReadAllBytes(fixture.Path);
+        Assert.Throws<ArgumentException>(() => fixture.Settings.Save(fixture.Configuration with { NccHost = host }));
+        Assert.Equal(before, File.ReadAllBytes(fixture.Path));
+    }
+
+    [Fact]
+    public async Task Explicit_typed_environment_overrides_saved_settings_and_restart_compares_effective_values()
+    {
+        var fixture = new Fixture();
+        fixture.Settings.Save(fixture.Configuration with { Enabled = true });
+        var prefix = "COINLINE_SERIAL_TEST_" + Guid.NewGuid().ToString("N") + "_";
+        Environment.SetEnvironmentVariable(prefix + "SerialModem__Enabled", "false");
+        Environment.SetEnvironmentVariable(prefix + "SerialModem__PortName", "environment-device");
+        try
+        {
+            var configuration = new ConfigurationBuilder().AddEnvironmentVariables(prefix).Build();
+            using var service = new SerialAtModemService(fixture.Settings, configuration, new Host(), NullLogger<SerialAtModemService>.Instance);
+            await service.StartAsync(CancellationToken.None);
+            try
+            {
+                Assert.False(service.ActiveConfiguration!.Enabled);
+                Assert.Equal("environment-device", service.ActiveConfiguration.PortName);
+                var controller = new SerialModemController(service, fixture.Settings, fixture.Ports, configuration);
+                var result = Assert.IsType<OkObjectResult>(controller.Configuration());
+                var body = JsonSerializer.SerializeToElement(result.Value);
+                Assert.False(body.GetProperty("restartRequired").GetBoolean());
+                fixture.Settings.Save(fixture.Configuration with { Enabled = false });
+                result = Assert.IsType<OkObjectResult>(controller.Configuration());
+                Assert.False(JsonSerializer.SerializeToElement(result.Value).GetProperty("restartRequired").GetBoolean());
+                fixture.Settings.Save(fixture.Configuration with { BaudRate = 4800 });
+                result = Assert.IsType<OkObjectResult>(controller.Configuration());
+                Assert.True(JsonSerializer.SerializeToElement(result.Value).GetProperty("restartRequired").GetBoolean());
+            }
+            finally { await service.StopAsync(CancellationToken.None); }
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable(prefix + "SerialModem__Enabled", null);
+            Environment.SetEnvironmentVariable(prefix + "SerialModem__PortName", null);
+        }
+    }
+
+    [Fact]
+    public async Task A_fresh_process_with_the_legacy_enable_override_does_not_require_another_restart()
+    {
+        var fixture = new Fixture();
+        fixture.Settings.Save(fixture.Configuration);
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?> { ["COINLINE_SERIAL_MODEM"] = "1" }).Build();
+        using var service = new SerialAtModemService(fixture.Settings, configuration, new Host(), NullLogger<SerialAtModemService>.Instance);
+        await service.StartAsync(CancellationToken.None);
+        try
+        {
+            var controller = new SerialModemController(service, fixture.Settings, fixture.Ports, configuration);
+            var body = JsonSerializer.SerializeToElement(Assert.IsType<OkObjectResult>(controller.Configuration()).Value);
+            Assert.False(body.GetProperty("restartRequired").GetBoolean());
+        }
+        finally { await service.StopAsync(CancellationToken.None); }
+    }
+
+    [Theory]
+    [InlineData("127.0.0.1")]
+    [InlineData("::1")]
+    [InlineData("localhost")]
+    [InlineData("ncc.example.invalid")]
+    public void Valid_ncc_host_names_and_addresses_remain_supported(string host)
+    {
+        var fixture = new Fixture();
+        fixture.Settings.Save(fixture.Configuration with { NccHost = host });
+        Assert.Equal(host, fixture.Settings.Read().NccHost);
+    }
+
+    [Fact]
+    public async Task Appsettings_defaults_do_not_override_the_saved_enabled_choice()
+    {
+        var fixture = new Fixture();
+        fixture.Settings.Save(fixture.Configuration with { Enabled = true });
+        var configuration = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+            { ["SerialModem:Enabled"] = "false", ["SerialModem:PortName"] = "appsettings-default" }).Build();
+        using var service = new SerialAtModemService(fixture.Settings, configuration, new Host(), NullLogger<SerialAtModemService>.Instance);
+        await service.StartAsync(CancellationToken.None);
+        try { Assert.True(service.ActiveConfiguration!.Enabled); Assert.Equal(fixture.Configuration.PortName, service.ActiveConfiguration.PortName); }
+        finally { await service.StopAsync(CancellationToken.None); }
+    }
+
+    [Fact]
     public async Task Observed_host_port_selection_roundtrips_through_controller_store_and_a_fresh_disabled_process()
     {
         var fixture = new Fixture();

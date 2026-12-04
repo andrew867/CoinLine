@@ -1,4 +1,5 @@
 using System.IO.Ports;
+using System.Net;
 using System.Text.Json;
 using HostPlatform.Api.Options;
 using Microsoft.Extensions.Options;
@@ -17,8 +18,11 @@ public sealed record SerialModemConfiguration(bool Enabled, string? PortName, in
             throw new ArgumentException("Select a valid serial device name.");
         if (Enabled && string.IsNullOrWhiteSpace(PortName)) throw new ArgumentException("Select a serial port before enabling the inlet.");
         if (BaudRate is < 1 or > 4_000_000) throw new ArgumentException("Baud rate must be between 1 and 4000000.");
-        if (NccPort is < 1 or > 65535 || string.IsNullOrWhiteSpace(NccHost) || NccHost.Any(char.IsControl))
-            throw new ArgumentException("Specify an NCC host and a port between 1 and 65535.");
+        if (NccPort is < 1 or > 65535)
+            throw new ArgumentException("Specify an NCC port between 1 and 65535.");
+        if (string.IsNullOrWhiteSpace(NccHost) || NccHost.Any(c => char.IsControl(c) || char.IsWhiteSpace(c)) ||
+            (!IPAddress.TryParse(NccHost, out _) && Uri.CheckHostName(NccHost) != UriHostNameType.Dns))
+            throw new ArgumentException("Specify an NCC IP address or DNS host name, without a scheme, path or port.");
         if (FlowControl is not ("none" or "hardware" or "software"))
             throw new ArgumentException("Select no flow control, RTS/CTS, or XON/XOFF.");
     }
@@ -87,7 +91,7 @@ public sealed class SerialModemSettings(IOptions<SerialModemOptions> options, IO
     public void Save(SerialModemConfiguration configuration)
     {
         configuration.Validate();
-        if (configuration.Enabled && !ports.GetPortNames().Contains(configuration.PortName, SerialPortCatalog.DeviceComparer))
+        if (!string.IsNullOrEmpty(configuration.PortName) && !ports.GetPortNames().Contains(configuration.PortName, SerialPortCatalog.DeviceComparer))
             throw new ArgumentException("The selected port is unavailable on the backend host. The saved selection has not changed.");
         lock (_sync)
         {

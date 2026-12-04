@@ -1,4 +1,6 @@
 using HostPlatform.Api.Hosting;
+using HostPlatform.Api.Authorization;
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
 
 namespace HostPlatform.Api.Controllers;
@@ -25,14 +27,18 @@ public sealed class SerialModemController(SerialAtModemService modem, SerialMode
         try
         {
             var configured = settings.Read();
-            return Ok(new { configured, active = modem.ActiveConfiguration, restartRequired = configured != modem.ActiveConfiguration,
-                environmentOverride = configurationSource["COINLINE_SERIAL_MODEM"], nccPortOverride = configurationSource["COINLINE_NCC_PORT"] });
+            var effective = modem.ResolveForNextStart(configured);
+            return Ok(new { configured, effective, active = modem.ActiveConfiguration, restartRequired = effective != modem.ActiveConfiguration,
+                environmentOverride = configurationSource["COINLINE_SERIAL_MODEM"], nccPortOverride = configurationSource["COINLINE_NCC_PORT"],
+                serialEnabledOverride = SerialModemStartupConfiguration.EnvironmentValue(configurationSource, "SerialModem:Enabled"),
+                serialPortOverride = SerialModemStartupConfiguration.EnvironmentValue(configurationSource, "SerialModem:PortName") });
         }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Text.Json.JsonException or InvalidOperationException or ArgumentException)
         { return StatusCode(503, new { error = "Saved serial settings could not be read. " + error.Message }); }
     }
 
     [HttpPut("configuration")]
+    [Authorize(Policy = Policies.RequireOperator)]
     public IActionResult SaveConfiguration(SerialModemConfiguration configuration)
     {
         try { settings.Save(configuration); return Configuration(); }

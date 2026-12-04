@@ -1,12 +1,12 @@
 import { useEffect, useState } from 'react'
 import { apiFetch } from '../api/client'
-import { canPerform, permissionOperation as op } from '../api/consoleSession'
+import { canPerform, consoleSession, permissionOperation as op } from '../api/consoleSession'
 
 type Configuration = {
   enabled: boolean; portName: string | null; baudRate: number; nccHost: string; nccPort: number
   flowControl: string; dtrEnable: boolean; rtsEnable: boolean
 }
-type Saved = { configured: Configuration; active: Configuration | null; restartRequired: boolean; environmentOverride: string | null; nccPortOverride: string | null }
+type Saved = { configured: Configuration; effective: Configuration; active: Configuration | null; restartRequired: boolean; environmentOverride: string | null; nccPortOverride: string | null; serialEnabledOverride: string | null; serialPortOverride: string | null }
 type Ports = { hostPlatform: string; observedAtUtc: string; ports: string[] }
 type Status = { phase: string; note: string; errorKind: string | null }
 const headers = { 'Content-Type': 'application/json' }
@@ -27,7 +27,7 @@ export function SerialModemSettingsPanel() {
   const [notice, setNotice] = useState('')
   const [busy, setBusy] = useState(false)
   const canRead = canPerform('transport', op.read)
-  const canSave = canPerform('transport', op.update)
+  const canSave = ['Operator', 'Technician', 'Admin'].includes(consoleSession.role() ?? '') && canPerform('transport', op.update)
 
   async function refresh(initial = false) {
     setBusy(true); setError('')
@@ -43,12 +43,12 @@ export function SerialModemSettingsPanel() {
   useEffect(() => { if (canRead) void refresh(true) }, [canRead])
 
   async function save() {
-    if (!draft) return
+    if (!draft || !canSave || busy) return
     setBusy(true); setError(''); setNotice('')
     try {
       const body = await read<Saved>('/api/serial-modem/configuration', { method: 'PUT', headers, body: JSON.stringify(draft) })
       setSaved(body); setDraft(body.configured)
-      setNotice(body.environmentOverride != null || body.nccPortOverride != null
+      setNotice(body.environmentOverride != null || body.nccPortOverride != null || body.serialEnabledOverride != null || body.serialPortOverride != null
         ? 'Saved on the backend host. Server environment overrides remain in effect. Review them before restarting the backend data process. The current connection has not changed.'
         : body.restartRequired ? 'Saved on the backend host. Restart the backend data process to apply these settings. The current connection has not changed.' : 'Saved on the backend host. These settings are already active.')
     } catch (failure) { setError(failure instanceof Error ? failure.message : 'Could not save serial settings.') }
@@ -67,7 +67,10 @@ export function SerialModemSettingsPanel() {
     {ports && <p>{ports.hostPlatform} backend, {ports.ports.length} serial ports found. Refreshing does not open a port.</p>}
     {status && <p role="status">Active inlet: {status.phase}. {status.note} {status.errorKind && `Error: ${status.errorKind}.`}</p>}
     {saved?.active && <p>Active device: {saved.active.portName || 'none'}, {saved.active.baudRate} baud, {saved.active.enabled ? 'enabled' : 'disabled'}.</p>}
-    {saved?.restartRequired && <p role="status">Saved settings differ from the active process. A backend process restart is required.</p>}
+    {saved?.restartRequired && <p role="status">Effective next-start settings differ from the active process. A backend process restart is required.</p>}
+    {saved?.effective && <p>Effective next-start device: {saved.effective.portName || 'none'}, {saved.effective.baudRate} baud, {saved.effective.enabled ? 'enabled' : 'disabled'}.</p>}
+    {saved?.serialEnabledOverride != null && <p>The server environment sets SerialModem__Enabled to {saved.serialEnabledOverride}. COINLINE_SERIAL_MODEM takes precedence when present.</p>}
+    {saved?.serialPortOverride != null && <p>The server environment sets SerialModem__PortName to {saved.serialPortOverride}. Saving retains the requested selection without replacing this override.</p>}
     {saved?.environmentOverride != null && <p>The server environment forces serial mode {saved.environmentOverride === '1' ? 'on' : saved.environmentOverride === '0' ? 'off' : saved.environmentOverride}. Saving does not change that environment setting.</p>}
     {saved?.nccPortOverride != null && <p>The server environment overrides the NCC port with {saved.nccPortOverride}. Saving does not change that environment setting.</p>}
     {draft && <fieldset disabled={!canSave || busy}>
@@ -91,7 +94,7 @@ export function SerialModemSettingsPanel() {
       <label>NCC port<input type="number" min="1" max="65535" value={draft.nccPort} onChange={event => change({ nccPort: Number(event.target.value) })} /></label>
       <button type="button" onClick={() => void save()}>Save backend serial settings</button>
     </fieldset>}
-    {!canSave && <p>Transport update permission is required to change these settings.</p>}
+    {!canSave && <p>An Operator or higher role and transport update permission are required to change these settings.</p>}
     {notice && <p role="status">{notice}</p>}
     {error && <p role="alert">{error}</p>}
   </section>

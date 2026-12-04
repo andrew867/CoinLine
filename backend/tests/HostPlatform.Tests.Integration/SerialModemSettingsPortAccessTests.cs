@@ -64,6 +64,37 @@ public sealed class SerialModemSettingsPortAccessTests
         finally { Native.Close(lease); }
     }
 
+    [LinuxSerialAccessFact]
+    public async Task A_selected_owned_pty_removed_before_open_is_unavailable_instead_of_denied_or_busy()
+    {
+        string device;
+        using (var terminal = new OwnedPty()) device = terminal.Device;
+        var directory = Path.Combine(Path.GetTempPath(), "coinline-serial-unplugged", Guid.NewGuid().ToString("N"));
+        var settings = new SerialModemSettings(Options.Create(new SerialModemOptions { SettingsPath = Path.Combine(directory, "settings.json") }),
+            Options.Create(new PlatformOptions()), new Catalog(device));
+        settings.Save(new(true, device, 9600, "127.0.0.1", 4000, "none", false, false));
+        Assert.False(File.Exists(device));
+        using (var rawPort = settings.Read().CreatePort())
+        {
+            var actualError = Record.Exception(rawPort.Open);
+            Assert.NotNull(actualError);
+            Console.WriteLine($"Actual removed PTY provider error: {actualError.GetType().Name}: {actualError.Message}");
+        }
+        using var process = new SerialAtModemService(settings, new ConfigurationBuilder().Build(), new Host(), NullLogger<SerialAtModemService>.Instance);
+        await process.StartAsync(CancellationToken.None);
+        try
+        {
+            using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            while (process.Snapshot.Phase != "retrying") await Task.Delay(10, deadline.Token);
+            Assert.Equal("unavailable", process.Snapshot.ErrorKind);
+            Assert.Equal(device, process.Snapshot.PortName);
+            Assert.False(process.Snapshot.Watching);
+            Assert.Equal(0, process.Snapshot.ActiveBridges);
+            Console.WriteLine($"Removed owned PTY inlet status: {process.Snapshot.ErrorKind}; {process.Snapshot.Note}");
+        }
+        finally { await process.StopAsync(CancellationToken.None); }
+    }
+
     private static async Task ObserveAccessFailure(string device, string control)
     {
         var directory = Path.Combine(Path.GetTempPath(), "coinline-serial-access", Guid.NewGuid().ToString("N"));

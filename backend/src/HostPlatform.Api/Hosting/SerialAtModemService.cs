@@ -26,6 +26,8 @@ public sealed class SerialAtModemService(
     private volatile SerialModemConfiguration? _activeConfiguration;
     private volatile string? _errorKind;
     public SerialModemConfiguration? ActiveConfiguration => _activeConfiguration;
+    public SerialModemConfiguration ResolveForNextStart(SerialModemConfiguration saved) =>
+        SerialModemStartupConfiguration.Resolve(saved, configurationSource, env);
 
     public SerialModemSnapshot Snapshot => new()
     {
@@ -45,7 +47,7 @@ public sealed class SerialAtModemService(
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         SerialModemConfiguration configured;
-        try { configured = settings.Read(); configured.Validate(); }
+        try { configured = ResolveForNextStart(settings.Read()); }
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Text.Json.JsonException or InvalidOperationException or ArgumentException)
         {
             _phase = "configuration-error";
@@ -53,17 +55,8 @@ public sealed class SerialAtModemService(
             _note = "Saved serial settings could not be loaded. " + error.Message;
             return;
         }
-        var flag = configurationSource["COINLINE_SERIAL_MODEM"];
-        if (!string.IsNullOrEmpty(flag) && flag is not ("0" or "1"))
-        {
-            _phase = "configuration-error"; _errorKind = "configuration-error";
-            _note = "COINLINE_SERIAL_MODEM must be 0 or 1. No serial inlet was opened.";
-            return;
-        }
-        var enabled = (configured.Enabled || string.Equals(flag, "1", StringComparison.Ordinal)) && flag != "0";
-        configured = configured with { Enabled = enabled };
         _activeConfiguration = configured;
-        if (!enabled)
+        if (!configured.Enabled)
         {
             _phase = "off";
             _note = "Serial modem inlet is off.";
@@ -71,39 +64,9 @@ public sealed class SerialAtModemService(
             return;
         }
 
-        if (env.IsEnvironment("Testing") && !string.Equals(flag, "1", StringComparison.Ordinal))
-        {
-            _activeConfiguration = configured with { Enabled = false };
-            _phase = "off";
-            _note = "Serial modem inlet is not started for the test host.";
-            logger.LogInformation("Serial modem inlet is not started for the test host.");
-            return;
-        }
-
-        var portName = (configured.PortName ?? "").Trim();
-        if (portName.Length == 0)
-        {
-            _phase = "misconfigured";
-            _note = "Serial modem is enabled but SerialModem:PortName is empty.";
-            logger.LogWarning("Serial modem is enabled but SerialModem:PortName is empty.");
-            return;
-        }
-
+        var portName = configured.PortName!;
         var nccPort = configured.NccPort;
-        var nccOverride = configurationSource["COINLINE_NCC_PORT"];
-        if (!string.IsNullOrEmpty(nccOverride))
-        {
-            if (!int.TryParse(nccOverride, out var ncc) || ncc is < 1 or > 65535)
-            {
-                _activeConfiguration = null; _phase = "configuration-error"; _errorKind = "configuration-error";
-                _note = "COINLINE_NCC_PORT must be between 1 and 65535. No serial inlet was opened.";
-                return;
-            }
-            nccPort = ncc;
-        }
-        var nccHost = string.IsNullOrWhiteSpace(configured.NccHost) ? "127.0.0.1" : configured.NccHost.Trim();
-        configured = configured with { PortName = portName, NccHost = nccHost, NccPort = nccPort };
-        _activeConfiguration = configured;
+        var nccHost = configured.NccHost;
 
         _portName = portName;
         _baudRate = configured.BaudRate;
@@ -133,13 +96,7 @@ public sealed class SerialAtModemService(
             catch (Exception ex)
             {
                 _phase = "retrying";
-                _errorKind = ex switch
-                {
-                    FileNotFoundException or DirectoryNotFoundException => "unavailable",
-                    UnauthorizedAccessException => "access-denied-or-in-use",
-                    IOException => "serial-io-error",
-                    _ => "serial-error"
-                };
+                _errorKind = ClassifyPortError(ex, portName);
                 _note = $"Serial modem on {portName} stopped; retrying. {ex.Message}";
                 logger.LogWarning(ex, "Serial modem on {Port} stopped; retrying in 5s.", portName);
                 try
@@ -159,6 +116,20 @@ public sealed class SerialAtModemService(
 
         _phase = "off";
         _note = "Serial modem inlet stopped.";
+    }
+
+    private static string ClassifyPortError(Exception error, string device)
+    {
+        if (error is FileNotFoundException or DirectoryNotFoundException) return "unavailable";
+        // The Unix serial provider can wrap ENOENT as UnauthorizedAccessException.
+        // A passive stat distinguishes absence without opening another device.
+        if (!OperatingSystem.IsWindows() && error is UnauthorizedAccessException or IOException)
+        {
+            try { _ = File.GetAttributes(device); }
+            catch (Exception absent) when (absent is FileNotFoundException or DirectoryNotFoundException) { return "unavailable"; }
+            catch (Exception inaccessible) when (inaccessible is UnauthorizedAccessException or IOException) { }
+        }
+        return error switch { UnauthorizedAccessException => "access-denied-or-in-use", IOException => "serial-io-error", _ => "serial-error" };
     }
 
     private async Task RunPortAsync(SerialModemConfiguration configured, string nccHost, int nccPort, CancellationToken ct)
