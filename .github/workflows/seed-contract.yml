@@ -26,7 +26,14 @@ jobs:
       - name: Verify seed ownership and binary export against real PostgreSQL
         env:
           COINLINE_POSTGRES_AUTH_TEST_CONNECTION: Host=127.0.0.1;Port=${{ job.services.postgres.ports[5432] }};Database=seedtest;Username=seedtest;Password=synthetic-seed-postgres-only
-        run: dotnet test backend/tests/HostPlatform.Tests.Integration/HostPlatform.Tests.Integration.csproj -c Release --filter FullyQualifiedName~SeedContractTests --logger "console;verbosity=normal"
+        run: dotnet test backend/tests/HostPlatform.Tests.Integration/HostPlatform.Tests.Integration.csproj -c Release --filter FullyQualifiedName~SeedContractTests --logger "console;verbosity=normal" --logger "trx;LogFileName=seed-contract.trx" --results-directory backend/TestResults/seed-contract
+      - name: Preserve actual PostgreSQL case outcomes
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: seed-contract-postgres-results
+          path: backend/TestResults/seed-contract/*.trx
+          if-no-files-found: error
   detached-compose:
     runs-on: ubuntu-latest
     timeout-minutes: 20
