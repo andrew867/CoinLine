@@ -21,7 +21,7 @@ namespace HostPlatform.Tests.Integration;
 public sealed class SeedContractTests
 {
     [Fact]
-    public async Task Export_payload_publication_is_complete_when_visible_and_preserves_existing_files_on_failure()
+    public async Task Export_payload_files_are_complete_and_preserve_existing_files_on_failure()
     {
         var root = Path.Combine(Path.GetTempPath(), "coinline-seed-publication", Guid.NewGuid().ToString("N"));
         var bytes = new byte[8 * 1024 * 1024];
@@ -63,6 +63,44 @@ public sealed class SeedContractTests
         Assert.True(Directory.Exists(obstruction));
         Assert.False(File.Exists(Path.Combine(refused, "manifest.json")));
         Assert.Empty(Directory.GetFiles(Path.Combine(refused, "payloads"), "*.pending"));
+    }
+
+    [LinuxFileLimitFact]
+    public async Task Export_file_size_failure_cannot_leave_a_partial_digest_named_payload()
+    {
+        const string childVariable = "COINLINE_SEED_FILE_LIMIT_CHILD";
+        var childRoot = Environment.GetEnvironmentVariable(childVariable);
+        if (childRoot != null)
+        {
+            File.WriteAllText(Path.Combine(childRoot, "export-entered"), "entered");
+            SeedContractFiles.Export(childRoot, new SeedContractManifest
+            {
+                Records = [new SeedEntityRecord { Entity = nameof(TablePayload), LogicalId = "file-limit/payload",
+                    Values = new() { [nameof(TablePayload.RawContent)] = JsonSerializer.SerializeToElement(new byte[8 * 1024 * 1024]) } }]
+            });
+            return;
+        }
+        var root = Path.Combine(Path.GetTempPath(), "coinline-seed-file-limit", Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(root);
+        var start = new ProcessStartInfo("/bin/bash") { RedirectStandardOutput = true, RedirectStandardError = true };
+        start.ArgumentList.Add("-c");
+        start.ArgumentList.Add("ulimit -c 0; ulimit -f 64; exec dotnet vstest \"$1\" --TestCaseFilter:FullyQualifiedName=HostPlatform.Tests.Integration.SeedContractTests.Export_file_size_failure_cannot_leave_a_partial_digest_named_payload");
+        start.ArgumentList.Add("seed-publication-file-limit");
+        start.ArgumentList.Add(typeof(SeedContractTests).Assembly.Location);
+        start.Environment[childVariable] = root;
+        using var process = Process.Start(start)!;
+        var output = process.StandardOutput.ReadToEndAsync();
+        var errors = process.StandardError.ReadToEndAsync();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+        try { await process.WaitForExitAsync(timeout.Token); }
+        catch { process.Kill(entireProcessTree: true); throw; }
+        File.WriteAllText(Path.Combine(root, "child-output.log"), await output + await errors);
+        Assert.True(File.Exists(Path.Combine(root, "export-entered")), "The child must enter the actual export before the fault.");
+        Assert.NotEqual(0, process.ExitCode);
+        var finalName = SeedContractFiles.Digest(new byte[8 * 1024 * 1024]) + ".bin";
+        Assert.False(File.Exists(Path.Combine(root, "payloads", finalName)));
+        Assert.False(File.Exists(Path.Combine(root, "manifest.json")));
+        Console.WriteLine($"Actual child export hit the OS file-size limit, exit {process.ExitCode}; no final payload or manifest was published.");
     }
 
     [PostgresIntegrationFact]
@@ -610,5 +648,13 @@ public sealed class SeedContractTests
             await command.ExecuteNonQueryAsync();
             await Control.DisposeAsync();
         }
+    }
+}
+
+public sealed class LinuxFileLimitFactAttribute : FactAttribute
+{
+    public LinuxFileLimitFactAttribute()
+    {
+        if (!OperatingSystem.IsLinux()) Skip = "Requires the Linux file-size limit used by the hosted publication fault control.";
     }
 }
