@@ -10,7 +10,7 @@
     {"path":".github/workflows/public-language.yml","sha256":"37198b6857527868768d88e0396c9662e4243ab15a19f6d07cd1bc265ea41b3f","branches":0,"mutations":0,"calls":[],"methods":[]},
     {"path":".github/workflows/seed-contract.yml","sha256":"072107531e7bb8fa750bcb5c770a5929b7a7a1a36c8703b6fcd5867884983a67","branches":0,"mutations":0,"calls":[],"methods":[]},
     {"path":".github/workflows/seed-discovery.yml","sha256":"57cadda861afa3e4f542a644ecfc8c84d121210c3a39d6fed5d3e9a652ae5ec5","branches":0,"mutations":0,"calls":[],"methods":[]},
-    {"path":".github/workflows/sip-native-session.yml","sha256":"de438b9bcb68555e0c879e81214e8c7ab58f40bf28fdcd082e082b1b38129a42","branches":0,"mutations":0,"calls":[],"methods":[]},
+    {"path":".github/workflows/sip-native-session.yml","sha256":"79f16771f5d8d7f6f2907db6a721672d0dcc2ca0355f326a5bf6fcc79584ff2d","branches":0,"mutations":0,"calls":[],"methods":[]},
     {"path":".github/workflows/web.yml","sha256":"c05c8620c552bb1b1496a3d1f597edf58824253bc4bd8346bd85c47f74582c4c","branches":0,"mutations":0,"calls":[],"methods":[]},
     {"path":"backend/.config/dotnet-tools.json","sha256":"6b79a347f11967062a799b52174a898c89860952954e22ecb8832c85e785934a","branches":0,"mutations":0,"calls":[],"methods":[]},
     {"path":"backend/HostPlatform.sln","sha256":"1d2c20b7fbc8f6892026e3b56ca42d94990f025d83f8882efffd115c3c7e2a12","branches":0,"mutations":0,"calls":[],"methods":[]},
