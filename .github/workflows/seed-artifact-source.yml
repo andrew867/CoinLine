@@ -1,14 +1,14 @@
 name: Seed artifact source
 on:
   pull_request:
-    paths: ["backend/**", "docker/**", "fixtures/seed-discovery/**", "fixtures/seeds/operational-v1/**", "scripts/prepare-operational-recipe.py", "scripts/verify-seed-artifact-source.py", "scripts/verify-seed-artifact-execution.py", ".github/workflows/seed-artifact-source.yml"]
+    paths: ["backend/**", "docker/**", "fixtures/seed-discovery/**", "fixtures/seeds/operational-v1/**", "scripts/prepare-operational-recipe.py", "scripts/verify-seed-artifact-source.py", "scripts/verify-seed-artifact-execution.py", "scripts/verify-seed-execution-removal.py", ".github/workflows/seed-artifact-source.yml"]
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
   artifact-source:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -20,6 +20,15 @@ jobs:
           dotnet run --project backend/tools/HostPlatform.Tools.SeedDiscovery -c Release -- verify . fixtures/seed-discovery/v1.lock.json
       - name: Compare actual container metadata and reject missing or conflicting release inputs
         run: python scripts/verify-seed-artifact-source.py
+      - name: Reject a real missing producer event after isolated source-lock regeneration
+        run: python scripts/verify-seed-execution-removal.py
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: seed-execution-event-removal
+          path: ${{ runner.temp }}/coinline-seed-event-removal/**
+          if-no-files-found: error
+          retention-days: 7
       - name: Verify source-stamped fresh apply, repeat, private receipts and detached login
         run: python scripts/verify-seed-artifact-execution.py
       - name: Preserve the source-stamped API image for isolated qualification

@@ -10,7 +10,7 @@
     {"path":".github/workflows/docs.yml","sha256":"a3e1ac04cc148e7f83f297fe3cac50631d75d41918b22b4498bf6411a5490e8e","branches":0,"mutations":0,"calls":[],"methods":[]},
     {"path":".github/workflows/incoming-code-qualification.yml","sha256":"836f376f8d3b0e21fef841ab91e5aa84beeaed799b3ecb3e86d51878b613b17e","branches":0,"mutations":0,"calls":[],"methods":[]},
     {"path":".github/workflows/public-language.yml","sha256":"37198b6857527868768d88e0396c9662e4243ab15a19f6d07cd1bc265ea41b3f","branches":0,"mutations":0,"calls":[],"methods":[]},
-    {"path":".github/workflows/seed-artifact-source.yml","sha256":"4f4b6f503d8f22d7bc08156d0cca13e2e78d1dbc18d040b128f8c55dedf60b59","branches":0,"mutations":0,"calls":[],"methods":[]},
+    {"path":".github/workflows/seed-artifact-source.yml","sha256":"2167e597da3dfce7e34c86fa4b78a1a055f5deb698cca645023900ade9d51d42","branches":0,"mutations":0,"calls":[],"methods":[]},
     {"path":".github/workflows/seed-contract.yml","sha256":"6dc3d100141bcb05e2ff23939a72bb7f363200d31abcaa3f8aeaeef579b82e84","branches":0,"mutations":0,"calls":[],"methods":[]},
     {"path":".github/workflows/seed-discovery.yml","sha256":"57cadda861afa3e4f542a644ecfc8c84d121210c3a39d6fed5d3e9a652ae5ec5","branches":0,"mutations":0,"calls":[],"methods":[]},
     {"path":".github/workflows/web.yml","sha256":"c05c8620c552bb1b1496a3d1f597edf58824253bc4bd8346bd85c47f74582c4c","branches":0,"mutations":0,"calls":[],"methods":[]},
@@ -487,6 +487,7 @@
     {"path":"scripts/verify-seed-artifact-source.py","sha256":"2ff20040a4097aa3333a4ca2313750fd5243f33e4ac96da4e2fe86145388a602","branches":0,"mutations":0,"calls":[],"methods":[]},
     {"path":"scripts/verify-seed-contract.py","sha256":"ef07fa6cff9a0c3666c8446d3bace0e5c59815d8aa93f1c21dc9d4d4c7ca6624","branches":0,"mutations":0,"calls":[],"methods":[]},
     {"path":"scripts/verify-seed-discovery.py","sha256":"4dbf329fb53ba0494ac2d3afdbdd86e3062fa1b446977a06e4ed4cc0203409b0","branches":0,"mutations":0,"calls":[],"methods":[]},
+    {"path":"scripts/verify-seed-execution-removal.py","sha256":"4de7f941b674fb3a4ac27d6e98ac7693786a20a9ef35147ffa81835a58dbc713","branches":0,"mutations":0,"calls":[],"methods":[]},
     {"path":"scripts/verify-seed-restart.py","sha256":"0242e6c8a91ca76911281a8abfeb9bbb1f29838404d6e7ba1cf1e3ef350f0e12","branches":0,"mutations":0,"calls":[],"methods":[]}
   ]
 }
