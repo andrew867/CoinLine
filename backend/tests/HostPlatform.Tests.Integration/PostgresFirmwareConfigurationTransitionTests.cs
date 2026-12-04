@@ -76,10 +76,14 @@ public sealed class PostgresFirmwareConfigurationTransitionTests
     public Task Job_scoped_recovery_approval_rejects_a_cutoff_beyond_the_selected_transfer() =>
         Workflow(false, bindJob: true, serveJob: true, configuredInterruption: true, rejectCutoffOnly: true);
 
+    [PostgresIntegrationFact]
+    public Task Job_scoped_recovery_reports_failed_second_attempt_then_actual_completed_third_within_approval() =>
+        Workflow(false, bindJob: true, serveJob: true, resumeAfterInterruption: true, configuredInterruption: true, failRetainedOnce: true);
+
     private static async Task Workflow(bool automatic, bool targetInstallContact = true, bool recover = false, bool bindJob = false,
         bool serveJob = false, bool cancelBeforeTransfer = false, bool resumeAfterInterruption = false, bool abandonAfterInterruption = false,
         bool remainingBlockRetry = false, bool legacyRemainderEvidence = false, bool restartRemainder = false,
-        bool configuredInterruption = false, bool rejectCutoffOnly = false)
+        bool configuredInterruption = false, bool rejectCutoffOnly = false, bool failRetainedOnce = false)
     {
         var probe = new TcpListener(IPAddress.Loopback, 0); probe.Start();
         var port = ((IPEndPoint)probe.LocalEndpoint).Port;
@@ -253,8 +257,37 @@ public sealed class PostgresFirmwareConfigurationTransitionTests
                 Assert.Equal(HttpStatusCode.BadRequest, invalidCutoff.StatusCode);
                 var unapproved = await client.GetFromJsonAsync<JsonElement>(job1);
                 Assert.Equal(JsonValueKind.Null, unapproved.GetProperty("approvedAtUtc").ValueKind);
+                using var lastPacket = await client.PostAsJsonAsync(job1 + "/approve", new
+                    { rollbackNotes = notes, codeTransitionId = planId, maximumIncomingAttempts = 2, interruptAfterPackets = packetCount });
+                Assert.True(lastPacket.IsSuccessStatusCode, await lastPacket.Content.ReadAsStringAsync());
+                await using (var scope = factory.Services.CreateAsyncScope())
+                {
+                    var db = scope.ServiceProvider.GetRequiredService<HostPlatformDbContext>();
+                    var jobId = Guid.Parse(job1.Split('/').Last());
+                    var approved = await db.FirmwareUpdateJobs.SingleAsync(row => row.Id == jobId);
+                    Assert.Equal(packetCount, approved.IncomingInterruptAfterPackets);
+                    Assert.Equal(0, approved.IncomingAttemptCount);
+                }
+                Console.WriteLine($"Actual approval refused cutoff {packetCount + 1} and accepted the last selected data packet {packetCount}; no transfer started.");
                 File.Delete(file); Directory.Delete(Path.GetDirectoryName(file)!); storage.Delete();
                 return;
+            }
+            if (configuredInterruption)
+            {
+                Guid duplicateId;
+                await using (var scope = factory.Services.CreateAsyncScope())
+                {
+                    var db = scope.ServiceProvider.GetRequiredService<HostPlatformDbContext>();
+                    var duplicate = new FirmwareCompatibilityRule { FirmwarePackageId = packageId, RequiredTerminalFirmwareVersionId = earlier.Id };
+                    duplicateId = duplicate.Id; db.Add(duplicate); await db.SaveChangesAsync();
+                }
+                using (var ambiguous = await Approve(job1)) Assert.Equal(HttpStatusCode.BadRequest, ambiguous.StatusCode);
+                await using (var scope = factory.Services.CreateAsyncScope())
+                {
+                    var db = scope.ServiceProvider.GetRequiredService<HostPlatformDbContext>();
+                    db.Remove(await db.FirmwareCompatibilityRules.SingleAsync(row => row.Id == duplicateId)); await db.SaveChangesAsync();
+                }
+                Console.WriteLine("Actual recovery approval refused two otherwise matching compatibility rules without approval.");
             }
             var attempts = await Task.WhenAll(Approve(job1), Approve(job2));
             var winnerIndex = Assert.Single(Enumerable.Range(0, attempts.Length), index => attempts[index].IsSuccessStatusCode);
@@ -269,7 +302,7 @@ public sealed class PostgresFirmwareConfigurationTransitionTests
             Assert.False(detail.GetProperty("simulationMode").GetBoolean());
             Assert.Contains(detail.GetProperty("steps").EnumerateArray(), step => step.GetProperty("name").GetString() == "incoming_preflight");
             Assert.DoesNotContain(detail.GetProperty("steps").EnumerateArray(), step => step.GetProperty("name").GetString() == "dla_xmodem_transport");
-            Assert.Equal(serveJob && !abandonAfterInterruption ? 2 : 1, detail.GetProperty("incomingAttemptLimit").GetInt32());
+            Assert.Equal(failRetainedOnce ? 3 : serveJob && !abandonAfterInterruption ? 2 : 1, detail.GetProperty("incomingAttemptLimit").GetInt32());
             Assert.Equal(0, detail.GetProperty("incomingAttemptCount").GetInt32());
             using (var outbound = await client.PostAsync(winner + "/execute-live", null))
             {
@@ -344,6 +377,21 @@ public sealed class PostgresFirmwareConfigurationTransitionTests
                     await RejectIncoming(mismatch);
                 }
                 var resume = incoming.ToArray(); resume[1] = 2;
+                if (configuredInterruption)
+                {
+                    await RejectIncoming(resume);
+                    await using var pinScope = factory.Services.CreateAsyncScope();
+                    var db = pinScope.ServiceProvider.GetRequiredService<HostPlatformDbContext>();
+                    var pinnedJobId = Guid.Parse(winner.Split('/').Last());
+                    var pinnedJob = await db.FirmwareUpdateJobs.AsNoTracking().SingleAsync(row => row.Id == pinnedJobId);
+                    var pinned = await db.FirmwareCompatibilityRules.SingleAsync(row => row.Id == pinnedJob.ApprovedCompatibilityRuleId);
+                    pinned.RequiredTerminalFirmwareVersionId = later.Id;
+                    var substitute = new FirmwareCompatibilityRule { FirmwarePackageId = packageId, RequiredTerminalFirmwareVersionId = earlier.Id };
+                    db.Add(substitute); await db.SaveChangesAsync();
+                    try { await RejectIncoming(incoming); }
+                    finally { pinned.RequiredTerminalFirmwareVersionId = earlier.Id; db.Remove(substitute); await db.SaveChangesAsync(); }
+                    Console.WriteLine("Actual callback refused reason2 before reason1 and refused an unpinned replacement compatibility rule.");
+                }
                 await File.WriteAllBytesAsync(file, new byte[image.Length]);
                 await RejectIncoming(incoming); await File.WriteAllBytesAsync(file, image);
                 byte[]? remainderRequest = null;
@@ -439,13 +487,36 @@ public sealed class PostgresFirmwareConfigurationTransitionTests
                         await RejectIncoming(incoming); // a replay of the complete reason-1 request remains denied
                     }
                 }
+                if (failRetainedOnce)
+                {
+                    using var secondDeadline = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+                    await using (var peer = new TcpClientDuplexTransport("127.0.0.1", codePort))
+                    {
+                        await SendIncoming(peer, resume, secondDeadline.Token);
+                        await peer.WriteAsync(new byte[] { XmodemConstants.CrcRequest }, secondDeadline.Token);
+                        var frame = new byte[1029]; var offset = 0;
+                        while (offset < frame.Length)
+                        {
+                            var read = await peer.ReadAsync(frame.AsMemory(offset), secondDeadline.Token);
+                            Assert.True(read > 0); offset += read;
+                        }
+                        Assert.Equal(XmodemConstants.Stx, frame[0]);
+                    }
+                    var failedSecond = await WaitForOutcome(111);
+                    Assert.Equal(2, failedSecond.GetProperty("incomingAttemptCount").GetInt32());
+                    Assert.True(failedSecond.GetProperty("incomingRetryEligible").GetBoolean());
+                    var failedReport = await client.GetFromJsonAsync<JsonElement>(winner + "/recovery-report");
+                    var failedSessions = failedReport.GetProperty("sessions").EnumerateArray().ToArray();
+                    Assert.Equal(2, failedSessions.Length); Assert.False(failedSessions[1].GetProperty("success").GetBoolean());
+                    Assert.Equal("retry-pending", failedReport.GetProperty("finalDisposition").GetString());
+                }
                 var delivery = remainingBlockRetry
                     ? await Task.WhenAll(ReceiveIncoming(remainderRequest!, [1, 2]), ReceiveIncoming(remainderRequest!, [1, 2]))
                     : await Task.WhenAll(ReceiveIncoming(resumeAfterInterruption ? resume : incoming), ReceiveIncoming(resume));
                 Assert.Single(delivery, received => received);
-                var finalStep = resumeAfterInterruption ? 111 : 101;
+                var finalStep = failRetainedOnce ? 121 : resumeAfterInterruption ? 111 : 101;
                 var outcome = await WaitForOutcome(finalStep);
-                Assert.Equal(resumeAfterInterruption ? 2 : 1, outcome.GetProperty("incomingAttemptCount").GetInt32());
+                Assert.Equal(failRetainedOnce ? 3 : resumeAfterInterruption ? 2 : 1, outcome.GetProperty("incomingAttemptCount").GetInt32());
                 Assert.False(outcome.GetProperty("incomingRetryEligible").GetBoolean());
                 var steps = outcome.GetProperty("steps").EnumerateArray().ToArray();
                 Assert.True(Assert.Single(steps, step => step.GetProperty("stepIndex").GetInt32() == finalStep - 1).GetProperty("succeeded").GetBoolean());
@@ -474,13 +545,16 @@ public sealed class PostgresFirmwareConfigurationTransitionTests
                     Assert.Equal(1, report.GetProperty("mt94").GetProperty("assignmentCount").GetInt32());
                     Assert.True(report.GetProperty("mt94").GetProperty("noReplacementAssignedBetweenSessions").GetBoolean());
                     var sessions = report.GetProperty("sessions").EnumerateArray().ToArray();
-                    Assert.Equal(2, sessions.Length);
+                    Assert.Equal(failRetainedOnce ? 3 : 2, sessions.Length);
                     Assert.Equal(1, sessions[0].GetProperty("requestReason").GetInt32());
                     Assert.Equal(2, sessions[0].GetProperty("observedInterruptionPacket").GetInt32());
                     Assert.Equal(2, sessions[0].GetProperty("xmodemPacketsWritten").GetInt32());
                     Assert.Equal(1, sessions[0].GetProperty("xmodemPacketsAcknowledged").GetInt32());
                     Assert.Equal(2, sessions[1].GetProperty("requestReason").GetInt32());
                     Assert.Equal(JsonValueKind.Null, sessions[1].GetProperty("configuredInterruptionPacket").ValueKind);
+                    Assert.True(sessions[^1].GetProperty("success").GetBoolean());
+                    Assert.Equal(failRetainedOnce ? 3 : 2, report.GetProperty("job").GetProperty("approvedAttemptLimit").GetInt32());
+                    Assert.Equal(sessions.Length, report.GetProperty("job").GetProperty("attemptsStarted").GetInt32());
                     Assert.Equal("completed", report.GetProperty("finalDisposition").GetString());
                 }
                 Assert.Equal(JsonValueKind.Null, outcome.GetProperty("targetVersionObservation").ValueKind);
@@ -546,7 +620,7 @@ public sealed class PostgresFirmwareConfigurationTransitionTests
                 return path;
             }
             Task<HttpResponseMessage> Approve(string path) => client.PostAsJsonAsync(path + "/approve", new { rollbackNotes = notes,
-                codeTransitionId = planId, maximumIncomingAttempts = serveJob && !abandonAfterInterruption ? 2 : 1,
+                codeTransitionId = planId, maximumIncomingAttempts = failRetainedOnce ? 3 : serveJob && !abandonAfterInterruption ? 2 : 1,
                 interruptAfterPackets = configuredInterruption ? 2 : (int?)null });
 
             async Task<JsonElement> WaitForOutcome(int transportStep)

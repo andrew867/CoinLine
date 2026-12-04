@@ -12,7 +12,11 @@ public sealed record DlaRecoveryImageBinding(Guid FirmwareVersionId, string Firm
 public sealed record DlaRecoveryTargetBinding(Guid ArtifactId, string FirmwareVersion, string DlaVersion, string Sha256);
 public sealed record DlaRecoveryCompatibilityBinding(Guid RuleId, Guid RequiredTerminalFirmwareVersionId);
 public sealed record DlaRecoveryJobBinding(Guid Id, Guid FirmwareId, DlaRecoveryImageBinding Source,
-    DlaRecoveryTargetBinding Target, DlaRecoveryCompatibilityBinding Compatibility, IReadOnlyList<int> ApprovedBlocks);
+    DlaRecoveryTargetBinding Target, DlaRecoveryCompatibilityBinding Compatibility, IReadOnlyList<int> ApprovedBlocks)
+{
+    public int? ApprovedAttemptLimit { get; init; }
+    public int? AttemptsStarted { get; init; }
+}
 public sealed record DlaRecoveryMt94Original(Guid ScheduleId, Guid BatchId, Guid NccSessionId, int TableNumber,
     string PayloadSha256, bool Mt14Acknowledged);
 public sealed record DlaRecoveryMt94Evidence(DlaRecoveryMt94Original Original, int AssignmentCount,
@@ -63,9 +67,9 @@ public sealed class IncomingDlaRecoveryReportService(HostPlatformDbContext db)
                 row.Code == "dla_code_server_session").Select(row => row.DetailJson).ToListAsync(ct))
             .Select(ParseSession).OrderBy(row => row.Ordinal).ToArray();
         var approvedBlocks = await ReadApprovedBlocks(job, plan, ct);
-        ValidateSessions(sessions, approvedBlocks.Select(value => (int)value).ToArray(), job.IncomingInterruptAfterPackets);
+        ValidateSessions(sessions, approvedBlocks.Select(value => (int)value).ToArray(), job.IncomingInterruptAfterPackets, job.IncomingAttemptLimit);
         var firstAccepted = sessions.SingleOrDefault(row => row.Ordinal == 1)?.AcceptedAtUtc;
-        var retainedAccepted = sessions.SingleOrDefault(row => row.Ordinal == 2)?.AcceptedAtUtc;
+        var retainedAccepted = sessions.Length > 1 ? sessions[^1].AcceptedAtUtc : (DateTime?)null;
         var replacements = firstAccepted == null || retainedAccepted == null ? 0 :
             await db.ScheduledTableDownloads.AsNoTracking().CountAsync(row =>
             row.TerminalId == job.TerminalId && row.Id != schedule.Id &&
@@ -74,7 +78,8 @@ public sealed class IncomingDlaRecoveryReportService(HostPlatformDbContext db)
                 version.TableDefinition!.TableNumber == CodeDownloadWire.MessageType), ct);
         var finalDisposition = job.Status switch
         {
-            FirmwareUpdateJobStatus.Completed => "completed",
+            FirmwareUpdateJobStatus.Completed when sessions.Length >= 2 && sessions[^1].Success => "completed",
+            FirmwareUpdateJobStatus.Completed => "retry-pending",
             FirmwareUpdateJobStatus.Cancelled => "cancelled",
             FirmwareUpdateJobStatus.Failed when job.IncomingRetryEligible => "retry-pending",
             FirmwareUpdateJobStatus.Failed => "failed",
@@ -87,7 +92,8 @@ public sealed class IncomingDlaRecoveryReportService(HostPlatformDbContext db)
                 new DlaRecoveryTargetBinding(artifactId, plan.TargetControllerRom,
                     plan.TargetControllerSoftware, targetSha.ToLowerInvariant()),
                 new DlaRecoveryCompatibilityBinding(compatibility.Id, compatibility.RequiredTerminalFirmwareVersionId!.Value),
-                approvedBlocks.Select(value => (int)value).ToArray()),
+                approvedBlocks.Select(value => (int)value).ToArray())
+                { ApprovedAttemptLimit = job.IncomingAttemptLimit, AttemptsStarted = job.IncomingAttemptCount },
             new DlaRecoveryMt94Evidence(new DlaRecoveryMt94Original(schedule.Id, batch.Id, batch.NccSessionId.Value,
                 CodeDownloadWire.MessageType, plan.CodeRecordSha256Hex.ToLowerInvariant(), true), 1 + replacements, replacements, replacements == 0),
             new DlaRecoveryInterruption(job.IncomingInterruptAfterPackets), sessions, finalDisposition);
@@ -139,9 +145,10 @@ public sealed class IncomingDlaRecoveryReportService(HostPlatformDbContext db)
     private static bool ValidSha256(string? value) => value is { Length: 64 } && value.All(Uri.IsHexDigit);
 
     public static void ValidateSessions(IReadOnlyList<DlaRecoverySessionEvidence> sessions,
-        IReadOnlyList<int> approvedBlocks, int configuredPacket)
+        IReadOnlyList<int> approvedBlocks, int configuredPacket, int approvedAttemptLimit = 10)
     {
-        if (configuredPacket < 1 || sessions.Count > 2 || approvedBlocks.Count == 0 ||
+        if (configuredPacket < 1 || approvedAttemptLimit is < 2 or > 10 || sessions.Count > approvedAttemptLimit || approvedBlocks.Count == 0 ||
+            approvedBlocks.Any(block => block is < 0 or > 255) ||
             approvedBlocks.Distinct().Count() != approvedBlocks.Count || !approvedBlocks.SequenceEqual(approvedBlocks.Order()))
             throw new InvalidOperationException("Recovery report configuration is invalid.");
         if (sessions.Select(row => row.SessionId).Distinct().Count() != sessions.Count ||
@@ -165,16 +172,20 @@ public sealed class IncomingDlaRecoveryReportService(HostPlatformDbContext db)
                 !first.Interrupted || first.Success || first.CloseDisposition != "injected-after-packet")
                 throw new InvalidOperationException("The first recovery session is not the configured reason-1 interruption.");
         }
-        if (sessions.Count == 2)
+        var acknowledged = sessions.Count == 0 ? new HashSet<int>() : sessions[0].DeliveredBlocks.ToHashSet();
+        for (var index = 1; index < sessions.Count; index++)
         {
-            var retained = sessions[1];
-            var remaining = approvedBlocks.Skip(sessions[0].DeliveredBlocks.Count);
+            var retained = sessions[index];
+            var remaining = approvedBlocks.Where(block => !acknowledged.Contains(block)).ToArray();
             if (retained.RequestReason != 2 || retained.ConfiguredInterruptionPacket != null ||
-                retained.ObservedInterruptionPacket != null || retained.Interrupted || !retained.Success ||
-                retained.CloseDisposition != "transfer-complete" ||
+                retained.ObservedInterruptionPacket != null || retained.Interrupted || sessions[index - 1].Success || remaining.Length == 0 ||
                 (!retained.RequestedBlocks.SequenceEqual(approvedBlocks) && !retained.RequestedBlocks.SequenceEqual(remaining)) ||
-                !retained.DeliveredBlocks.SequenceEqual(retained.RequestedBlocks))
+                retained.Success && (retained.CloseDisposition != "transfer-complete" ||
+                    !retained.DeliveredBlocks.SequenceEqual(retained.RequestedBlocks) ||
+                    approvedBlocks.Any(block => !acknowledged.Contains(block) && !retained.DeliveredBlocks.Contains(block))) ||
+                !retained.Success && retained.CloseDisposition == "transfer-complete")
                 throw new InvalidOperationException("The retained reason-2 recovery session is invalid.");
+            acknowledged.UnionWith(retained.DeliveredBlocks);
         }
     }
 }

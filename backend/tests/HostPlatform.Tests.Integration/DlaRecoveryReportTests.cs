@@ -59,6 +59,47 @@ public sealed class DlaRecoveryReportTests
             Success = false, CloseDisposition = "peer-closed" };
         var third = sessions[1] with { SessionId = Guid.NewGuid(), Ordinal = 3, AcceptedAtUtc = Started.AddMinutes(3), ClosedAtUtc = Started.AddMinutes(4) };
         IncomingDlaRecoveryReportService.ValidateSessions([sessions[0], failed, third], Blocks, 2);
+        Assert.Throws<InvalidOperationException>(() => IncomingDlaRecoveryReportService.ValidateSessions([sessions[0], failed, third], Blocks, 2, 2));
+        IncomingDlaRecoveryReportService.ValidateSessions([sessions[0], failed, third], Blocks, 2, 3);
+    }
+
+    [Fact]
+    public void Additional_attempts_cannot_follow_a_success_or_relax_completion_evidence()
+    {
+        var sessions = ValidSessions();
+        var third = sessions[1] with { SessionId = Guid.NewGuid(), Ordinal = 3, AcceptedAtUtc = Started.AddMinutes(3), ClosedAtUtc = Started.AddMinutes(4) };
+        Assert.Throws<InvalidOperationException>(() => IncomingDlaRecoveryReportService.ValidateSessions([.. sessions, third], Blocks, 2, 3));
+        Assert.Throws<InvalidOperationException>(() => IncomingDlaRecoveryReportService.ValidateSessions(
+            [sessions[0], sessions[1] with { DeliveredBlocks = [4] }], Blocks, 2, 3));
+        Assert.Throws<InvalidOperationException>(() => IncomingDlaRecoveryReportService.ValidateSessions(
+            [sessions[0], sessions[1] with { Success = false }], Blocks, 2, 3));
+    }
+
+    [Fact]
+    public void A_later_suffix_must_follow_the_cumulative_witnessed_prefix()
+    {
+        var sessions = ValidSessions();
+        var partial = sessions[1] with { DeliveredBlocks = [4], Success = false, CloseDisposition = "peer-closed" };
+        var third = sessions[1] with { SessionId = Guid.NewGuid(), Ordinal = 3, RequestedBlocks = [8], DeliveredBlocks = [8],
+            AcceptedAtUtc = Started.AddMinutes(3), ClosedAtUtc = Started.AddMinutes(4) };
+        IncomingDlaRecoveryReportService.ValidateSessions([sessions[0], partial, third], Blocks, 2, 3);
+        Assert.Throws<InvalidOperationException>(() => IncomingDlaRecoveryReportService.ValidateSessions(
+            [sessions[0], partial with { DeliveredBlocks = [] }, third], Blocks, 2, 3));
+    }
+
+    [Fact]
+    public void The_supported_ten_attempt_boundary_is_reportable_but_an_eleventh_is_not()
+    {
+        var valid = ValidSessions();
+        var failed = valid[1] with { DeliveredBlocks = [], Success = false, CloseDisposition = "peer-closed" };
+        var sessions = new List<DlaRecoverySessionEvidence> { valid[0] };
+        for (var ordinal = 2; ordinal < 10; ordinal++) sessions.Add(failed with { SessionId = Guid.NewGuid(), Ordinal = ordinal,
+            AcceptedAtUtc = Started.AddMinutes(ordinal), ClosedAtUtc = Started.AddMinutes(ordinal).AddSeconds(1) });
+        sessions.Add(valid[1] with { SessionId = Guid.NewGuid(), Ordinal = 10,
+            AcceptedAtUtc = Started.AddMinutes(10), ClosedAtUtc = Started.AddMinutes(10).AddSeconds(1) });
+        IncomingDlaRecoveryReportService.ValidateSessions(sessions, Blocks, 2, 10);
+        Assert.Throws<InvalidOperationException>(() => IncomingDlaRecoveryReportService.ValidateSessions(sessions, Blocks, 2, 9));
+        Assert.Throws<InvalidOperationException>(() => IncomingDlaRecoveryReportService.ValidateSessions([.. sessions, valid[1] with { Ordinal = 11 }], Blocks, 2, 10));
     }
 
     [Theory]

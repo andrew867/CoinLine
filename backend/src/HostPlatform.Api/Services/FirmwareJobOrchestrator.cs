@@ -409,7 +409,7 @@ public sealed class FirmwareJobOrchestrator(
 
         if (codeTransitionId.HasValue)
         {
-            await BindCodeTransitionAsync(job, codeTransitionId.Value, ct, interruptAfterPackets.HasValue);
+            await BindCodeTransitionAsync(job, codeTransitionId.Value, ct, interruptAfterPackets.HasValue, interruptAfterPackets ?? 0);
             job.IncomingAttemptLimit = maximumIncomingAttempts ?? 1;
             job.IncomingInterruptAfterPackets = interruptAfterPackets ?? 0;
             if (job.IncomingInterruptAfterPackets > 0 && job.ApprovedSourceImageSha256Hex == null)
@@ -468,7 +468,7 @@ public sealed class FirmwareJobOrchestrator(
     }
 
     private async Task BindCodeTransitionAsync(FirmwareUpdateJob job, Guid transitionId, CancellationToken ct,
-        bool requireUniqueCompatibility)
+        bool requireUniqueCompatibility, int interruptionPacket)
     {
         if (job.SimulationMode || !executionPolicy.AllowLiveFlashing || !_dlOpt.LiveDlaEnabled)
             throw new InvalidOperationException("Scheduled code delivery requires a live-capable job and enabled live execution policy.");
@@ -505,6 +505,10 @@ public sealed class FirmwareJobOrchestrator(
         var selected = CodeDownloadWire.SelectedBlocks(rawCode);
         if (selected.Length == 0 || selected.Any(block => block >= artifact.SizeBytes / CodeDownloadWire.CodeBlockBytes))
             throw new InvalidOperationException("The code schedule selects blocks outside the registered primary artifact or no blocks.");
+        var packetCount = DlaXmodemStreamSender.RequiredPacketCount(selected.Length *
+            (DlaCodeServerSession.DataHeaderSize + DlaCodeServerSession.LogicalBlockSize));
+        if (interruptionPacket > packetCount)
+            throw new InvalidOperationException($"The interruption packet must be within the selected transfer's {packetCount} data packets.");
         _ = await LoadLivePayloadAsync(job, ct);
 
         job.CodeTransitionId = plan.Id;
