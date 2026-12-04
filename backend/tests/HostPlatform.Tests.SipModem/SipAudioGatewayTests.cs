@@ -31,6 +31,8 @@ public sealed class SipAudioGatewayTests
         var ok = await ReadSipAsync(phone, "SIP/2.0 200");
         var finalResponse = ok[ok.LastIndexOf("SIP/2.0 200", StringComparison.Ordinal)..];
         string Header(string name) => finalResponse.Split("\r\n").Single(line => line.StartsWith(name + ":", StringComparison.OrdinalIgnoreCase));
+        Console.WriteLine("Actual gateway answer " + Header("Contact"));
+        Assert.Equal($"Contact: <sip:ncc@127.0.0.1:{gateway.SipPort}>", Header("Contact"));
         var ack = $"ACK sip:ncc@127.0.0.1:{gateway.SipPort} SIP/2.0\r\n" +
             $"Via: SIP/2.0/UDP 127.0.0.1:{phonePort};branch=z9hG4bKack{phonePort}\r\n" +
             Header("From") + "\r\n" + Header("To") + "\r\n" + Header("Call-ID") +

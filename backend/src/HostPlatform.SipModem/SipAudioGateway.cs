@@ -62,6 +62,15 @@ public sealed class SipAudioGateway : IAsyncDisposable
             throw new InvalidOperationException("SipModem:BindAddress must be a numeric IP address.");
         _bindAddress = bindAddress;
         _transport = new SIPTransport();
+        _transport.CustomiseResponseHeader = (_, _, response) =>
+        {
+            if (response.Status == SIPResponseStatusCodesEnum.Ok && response.Header.CSeqMethod == SIPMethodsEnum.INVITE)
+            {
+                foreach (var contact in response.Header.Contact ?? [])
+                    if (string.IsNullOrEmpty(contact.ContactURI.User)) contact.ContactURI.User = "ncc";
+            }
+            return response.Header;
+        };
         var channel = new SIPUDPChannel(new IPEndPoint(_bindAddress, _options.SipPort));
         _transport.AddSIPChannel(channel);
         SipPort = channel.ListeningSIPEndPoint.GetIPEndPoint().Port;
