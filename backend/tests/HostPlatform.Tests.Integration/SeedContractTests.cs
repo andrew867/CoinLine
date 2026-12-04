@@ -12,6 +12,41 @@ namespace HostPlatform.Tests.Integration;
 public sealed class SeedContractTests
 {
     [PostgresIntegrationFact]
+    public async Task Imported_noncanonical_utc_is_rejected_before_database_changes()
+    {
+        await using var source = await Harness.CreateAsync();
+        await source.Apply(new());
+        var export = Path.Combine(source.Directory, "utc-export");
+        await SeedContractService.ExportAsync(source.Db, export);
+        var manifest = SeedContractFiles.ReadManifest(export);
+        var customer = manifest.Records.Single(row => row.Entity == nameof(Customer));
+        var utc = customer.Values[nameof(Customer.CreatedAtUtc)].GetString()!;
+        Assert.EndsWith("Z", utc);
+        var offset = utc[..^1] + "+00:00";
+        customer.Values[nameof(Customer.CreatedAtUtc)] = JsonSerializer.SerializeToElement(offset);
+        manifest.RecordsSha256 = SeedContractJson.Hash(manifest.Records);
+        var path = Path.Combine(export, "manifest.json");
+        var originalJson = SeedContractJson.Serialize(manifest);
+        File.WriteAllText(path, originalJson);
+        var reloaded = SeedContractFiles.ReadManifest(export);
+        var originalDigest = reloaded.RecordsSha256;
+
+        await using var target = await Harness.CreateAsync();
+        var error = await Record.ExceptionAsync(() => target.Apply(reloaded, export));
+        Assert.True(error is InvalidOperationException,
+            "Expected a clear canonical UTC input refusal before database writes. Actual: " + error);
+        var validation = Assert.IsType<InvalidOperationException>(error);
+        Assert.Contains("Customer.CreatedAtUtc", validation.Message);
+        Assert.Contains("canonical UTC", validation.Message);
+        Assert.Empty(await SeedContractGraph.ReadAllAsync(target.Db, CancellationToken.None));
+        Assert.Null(await SeedContractService.FindAsync(target.Db, CancellationToken.None));
+        Assert.Equal(originalDigest, reloaded.RecordsSha256);
+        Assert.Equal(offset, reloaded.Records.Single(row => row.Entity == nameof(Customer))
+            .Values[nameof(Customer.CreatedAtUtc)].GetString());
+        Assert.Equal(originalJson, File.ReadAllText(path));
+    }
+
+    [PostgresIntegrationFact]
     public async Task Complete_startup_graph_exports_reimports_and_repeats_with_stable_logical_ids()
     {
         await using var first = await Harness.CreateAsync();
