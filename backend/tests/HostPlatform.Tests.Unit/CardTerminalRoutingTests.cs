@@ -14,10 +14,17 @@ public sealed class CardTerminalRoutingTests
         Assert.True(fields["card-0.spare.storedValue"].IsSpare);
         Assert.Equal(31, fields["card-0.spare.storedValue"].Offset);
         Assert.DoesNotContain(fields.Keys, key => key.StartsWith("card-1.spare.") || key.StartsWith("card-2.spare."));
-        Assert.DoesNotContain(fields.Values, field => field.IsSpare && field.Offset == 26);
+        var manufacturerFlags = fields.Values.Where(field => field.IsSpare && field.Offset == 26).ToArray();
+        Assert.Equal(new[] { "card-0.spare.manufacturer-0.bit5", "card-0.spare.manufacturer-0.bit6", "card-0.spare.manufacturer-0.bit7" },
+            manufacturerFlags.Select(field => field.Key));
+        Assert.Equal(new[] { 0x20, 0x40, 0x80 }, manufacturerFlags.Select(field => field.Mask));
+        Assert.Equal(0x1F, fields["card-0.manufacturer-0"].Mask);
         Assert.Equal(raw, layout.Apply(raw, new Dictionary<string, string>()));
         var expected = raw.ToArray(); expected[31] = 129;
         Assert.Equal(expected, layout.Apply(raw, new Dictionary<string, string> { ["card-0.spare.storedValue"] = "129" }));
+        var flagEdit = raw.ToArray(); flagEdit[26] &= unchecked((byte)~0x20);
+        Assert.Equal(flagEdit, layout.Apply(raw, new Dictionary<string, string> { ["card-0.spare.manufacturer-0.bit5"] = "false" }));
+        Assert.Equal(raw[26] & 0x1F, flagEdit[26] & 0x1F);
         Assert.Throws<InvalidOperationException>(() => layout.Apply(raw, new Dictionary<string, string>
         {
             ["card-0.format"] = "1", ["card-0.spare.storedValue"] = "129"
