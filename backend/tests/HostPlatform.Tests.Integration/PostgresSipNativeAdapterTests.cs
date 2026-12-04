@@ -129,7 +129,12 @@ public sealed class PostgresSipNativeAdapterTests
             Assert.All(sent, row => Assert.Empty(row.RawBytes)); // Existing host captures retain metadata only.
             Assert.Equal(actualFromHost.Count, sent.Sum(row => row.WireLength));
             Assert.Equal(new byte?[] { ack.Control, end.Control }, sent.Select(row => row.LinkControl));
-            Assert.All(frames.Where(row => !row.SentByHost), row => Assert.True(row.TerminalMatched));
+            var received = frames.Where(row => !row.SentByHost).ToArray();
+            Assert.Equal(2, received.Length);
+            Assert.True(received[0].TerminalMatched);
+            Assert.Equal(terminal.TerminalIdHex, received[0].TerminalIdHex);
+            Assert.False(received[1].TerminalMatched); // The header-only clear carries no terminal identifier.
+            Assert.NotEqual(0, received[1].LinkControl.GetValueOrDefault() & NccControl.Clr);
             Assert.Equal(Hash(actualToHost), report.RootElement.GetProperty("directions").GetProperty("to_modem").GetProperty("sha256").GetString());
             Assert.Equal(Hash(actualFromHost.ToArray()), report.RootElement.GetProperty("directions").GetProperty("from_modem").GetProperty("sha256").GetString());
             await File.WriteAllTextAsync(Path.Combine(directory, "native-session-evidence.json"), JsonSerializer.Serialize(new
