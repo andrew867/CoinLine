@@ -1,6 +1,6 @@
 # Producer execution and coverage receipts
 
-Status: planned follow-up to source discovery and complete starter import. This document does not claim runtime receipt coverage is implemented.
+Status: full coverage remains planned. The [partial observation tranche](../program/seed-execution-observations.md) records actual console producers and measured row changes. The [artifact source check](../program/seed-artifact-source.md) separately compares the packaged revision and inventory with release inputs. Ordinary bootstrap/reset observations and complete branch/callsite coverage remain open.
 
 ## Required behavior
 

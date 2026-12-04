@@ -21,9 +21,18 @@ public static class SeedContractCommand
     public static async Task<bool> RunAsync(WebApplication app, CancellationToken ct = default)
     {
         var command = app.Configuration["seed-command"];
+        var source = SeedArtifactIdentity.Read();
+        source.Check(command == "verify-source" || app.Configuration.GetValue<bool>("seed-require-verified-source"),
+            app.Configuration["seed-expected-source-commit"], app.Configuration["seed-expected-inventory-sha256"]);
         if (command == null) return false;
+        if (command == "verify-source")
+        {
+            Console.WriteLine(JsonSerializer.Serialize(new { source.SourceCommit, source.SourceInventorySha256,
+                verification = "matched-release-inputs" }, SeedContractJson.Options));
+            return true;
+        }
         if (command is not ("apply" or "export" or "report" or "reset-login"))
-            throw new InvalidOperationException("Use apply, export, report or reset-login.");
+            throw new InvalidOperationException("Use apply, export, report, reset-login or verify-source.");
         var path = app.Configuration["seed-directory"] ?? throw new InvalidOperationException("Specify a seed directory.");
         var receiptPath = app.Configuration["seed-receipts"] ?? throw new InvalidOperationException("Specify a private receipt directory.");
         SeedContractFiles.EnsurePrivateDirectory(receiptPath);

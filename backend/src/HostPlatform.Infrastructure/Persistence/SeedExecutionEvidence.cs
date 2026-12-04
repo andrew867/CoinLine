@@ -1,5 +1,3 @@
-using System.Reflection;
-using System.Security.Cryptography;
 using System.Text.RegularExpressions;
 using HostPlatform.Domain;
 
@@ -108,15 +106,10 @@ public sealed class SeedExecutionEvidence
 
     public SeedExecutionReceipt Receipt(string entryPoint)
     {
-        var assembly = typeof(SeedExecutionEvidence).Assembly;
-        var version = assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? "";
-        var commit = Regex.Match(version, @"\+([a-fA-F0-9]{40})(?:\.|$)");
-        using var stream = assembly.GetManifestResourceStream("SeedSourceInventory")
-            ?? throw new InvalidOperationException("The reviewed seed source inventory is missing from this artifact.");
-        var digest = Convert.ToHexString(SHA256.HashData(stream)).ToLowerInvariant();
+        var identity = SeedArtifactIdentity.Read();
         // Producer scopes are implemented before the full branch/entrypoint coverage gate.
         // Never convert an aggregate observation into a claim of complete branch coverage.
-        return new(2, RunId, entryPoint, commit.Success ? commit.Groups[1].Value.ToLowerInvariant() : null, digest,
+        return new(2, RunId, entryPoint, identity.SourceCommit, identity.SourceInventorySha256,
             "partial-producer-observations", SeedContractService.Producers.Select(row => row.Id)
                 .Except(observations.Select(row => row.Id)).Order(StringComparer.Ordinal).ToArray(), observations.ToArray())
             { GraphIdentityVersion = graphIdentityVersion };
