@@ -1,8 +1,7 @@
 # Roadmap
 
-Repository planning docs:
+The current development sequence is the [next alpha release roadmap](../release/alpha-roadmap.md), supported by the engineering requirements, acceptance tests and post-alpha parity plan. The first priority is moving to supported .NET and Node.js runtimes, followed by repeatable installation, native acceptance and release packaging.
 
-- `docs/host_platform_greenfield/web-admin-maximizer-roadmap.md`
-- `docs/protocols/host_platform/roadmap_web_admin_maximizer.md`
+The older planning references remain useful as historical product requirements, but are not the current release gate. Use the live [configuration and terminal parity matrix](https://github.com/andrew867/CoinLine/blob/main/docs/program/parity-verification-matrix.md) for individual evidence.
 
-This site does not duplicate those plans — refer to source files for dates and scope.
+The alpha scope does not require every historical feature or physical compatibility combination to be complete.

@@ -2,6 +2,18 @@
 
 Use before declaring a **public** or **customer-facing** release of documentation + artifacts. Items are **honest gates**: unchecked areas mean the release is **not** fully enterprise-certified.
 
+## Next release candidate: v0.2.0-alpha.1 (planned)
+
+The [next alpha roadmap](alpha-roadmap.md) defines the scope and ordered release gates. Complete its linked engineering specification and test plan before applying the general publication checklist below.
+
+- [ ] A0: .NET 10 LTS and Node.js 24 LTS migration, full regression and actual container startup.
+- [ ] A1: PR dispositions recorded; reconfirm current state, freeze candidate scope and profile manifests.
+- [ ] A2: clean base/secured deployment, independent backup and restore of database and payloads, and previous-version upgrade rehearsal.
+- [ ] A3: actual supported native installation, selected delivery, paid/free routing, coin accounting and upload/retry acceptance; experimental integrations accurately scoped.
+- [ ] A4: exact final candidate CI, updated public documentation, reproducible artifact inventory and review.
+
+These are planned gates, not completed tests. Retain the current release baseline and historical release notes below until a successor is actually published.
+
 ## Current package: v0.1.0
 
 **Published:** 2026-05-03 (documentation-aligned; GitHub: [CoinLine](https://github.com/andrew867/CoinLine)).

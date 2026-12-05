@@ -1,5 +1,7 @@
 # Remaining work — ordered sequence
 
+**Historical sequence:** The [alpha release development plan](alpha-release-plan.md) supersedes this ordering for current work. Use its release specification and test plan, and the current parity matrix, to assess completion. The first priority is the supported .NET and Node.js upgrade. The older gap references below are retained for historical context.
+
 Single ordering for **baseline gaps** and **large themes** still open after Tranche 12. Execute top-down unless dependencies dictate otherwise.
 
 1. **GAP-0011** — Branding / support surfaces (`docs-site/docs/reference/branding.md`): customer-visible names and support entry points finalized for external launch.
